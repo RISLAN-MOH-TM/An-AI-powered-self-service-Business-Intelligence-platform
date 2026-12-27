@@ -1,0 +1,97 @@
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+from fastapi.testclient import TestClient
+
+from app.services.forecasting import build_time_series_features
+
+SAMPLE_DIR = Path(__file__).resolve().parents[2] / "data" / "sample"
+
+
+def test_lag_and_rolling_features_have_no_future_leakage():
+    idx = pd.date_range("2025-01-01", periods=30, freq="D")
+    s1 = pd.Series(np.arange(1, 31, dtype=float), index=idx)
+    s2 = s1.copy()
+    # Mutate future target at index 25..29 wildly
+    s2.iloc[25:] = 999_999.0
+
+    f1 = build_time_series_features(s1, "D").drop(columns=["target"])
+    f2 = build_time_series_features(s2, "D").drop(columns=["target"])
+
+    # Feature rows up to and including day 25 must be completely unchanged by future values
+    pd.testing.assert_frame_equal(f1.iloc[:26], f2.iloc[:26])
+
+
+def test_forecast_endpoint_returns_baseline_rf_and_shap(client: TestClient):
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={"email": "forecast@example.com", "password": "StrongPassword123!", "full_name": "Forecaster"},
+    )
+    headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+    ws_id = client.get("/api/v1/workspaces", headers=headers).json()[0]["id"]
+    csv_bytes = (SAMPLE_DIR / "retail_sales_sample.csv").read_bytes()
+    ds = client.post(
+        f"/api/v1/workspaces/{ws_id}/datasets/upload",
+        headers=headers,
+        files={"file": ("retail_sales_sample.csv", csv_bytes, "text/csv")},
+    ).json()
+
+    resp = client.post(
+        f"/api/v1/datasets/{ds['id']}/forecast",
+        headers=headers,
+        json={
+            "date_column": "order_date",
+            "target_column": "revenue",
+            "frequency": "D",
+            "horizon": 14,
+            "test_ratio": 0.2,
+        },
+    )
+    assert resp.status_code == 201, resp.text
+    run = resp.json()
+
+    assert run["baseline_metrics_json"]["mae"] >= 0
+    assert run["baseline_metrics_json"]["rmse"] >= 0
+    assert run["rf_metrics_json"]["mae"] >= 0
+    assert run["rf_metrics_json"]["rmse"] >= 0
+    assert len(run["forecast_series_json"]["future"]) == 14
+    assert len(run["forecast_series_json"]["test_evaluation"]) > 10
+
+    shap_data = run["shap_summary_json"]
+    assert shap_data["method"] == "SHAP TreeExplainer"
+    assert len(shap_data["global_importance"]) > 0
+    assert len(shap_data["sample_explanation"]["contributions"]) > 0
+    assert "causation" in shap_data["disclaimer"].lower()
+
+    print(
+        f"Forecast Eval -> Baseline MAE={run['baseline_metrics_json']['mae']}, "
+        f"RMSE={run['baseline_metrics_json']['rmse']} | "
+        f"RF MAE={run['rf_metrics_json']['mae']}, RMSE={run['rf_metrics_json']['rmse']} | "
+        f"Verdict: {run['rf_metrics_json']['comparison']}"
+    )
+
+    fetched = client.get(f"/api/v1/datasets/{ds['id']}/forecast/{run['id']}", headers=headers)
+    assert fetched.status_code == 200
+
+
+def test_forecast_row_count_and_formatted_currency_values():
+    from app.services.forecasting import ROW_COUNT_TARGET, run_retail_forecast
+
+    dates = pd.date_range("2025-01-01", periods=35, freq="D").strftime("%Y-%m-%d")
+    df = pd.DataFrame(
+        {
+            "created_at": dates,
+            "ticket_id": [f"T-{i}" for i in range(35)],
+            "cost": [f"${100 + i * 2:,}.50" for i in range(35)],
+        }
+    )
+    # 1. Forecasting record count works even with no numeric target column
+    rc = run_retail_forecast(df, "created_at", ROW_COUNT_TARGET, frequency="D", horizon=7)
+    assert len(rc["forecast_series_json"]["future"]) == 7
+    assert rc["rf_metrics_json"]["mae"] >= 0
+
+    # 2. Formatted currency strings ('$100.50') parse cleanly
+    curr = run_retail_forecast(df, "created_at", "cost", frequency="D", horizon=7)
+    assert len(curr["forecast_series_json"]["future"]) == 7
+    assert curr["rf_metrics_json"]["data_quality_notes"]["invalid_targets_dropped"] == 0

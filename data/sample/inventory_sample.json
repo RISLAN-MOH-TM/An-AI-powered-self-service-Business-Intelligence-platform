@@ -1,0 +1,74 @@
+[
+  {
+    "sku": "SKU-001",
+    "item_name": "Espresso Blend 1kg",
+    "category": "Beverages",
+    "stock_quantity": 45,
+    "reorder_level": 20,
+    "warehouse": "Central",
+    "unit_cost": 11.2
+  },
+  {
+    "sku": "SKU-002",
+    "item_name": "Green Tea Box",
+    "category": "Beverages",
+    "stock_quantity": 12,
+    "reorder_level": 25,
+    "warehouse": "Central",
+    "unit_cost": 4.9
+  },
+  {
+    "sku": "SKU-003",
+    "item_name": "Wholegrain Oats",
+    "category": "Groceries",
+    "stock_quantity": 80,
+    "reorder_level": 30,
+    "warehouse": "North",
+    "unit_cost": 3.5
+  },
+  {
+    "sku": "SKU-004",
+    "item_name": "Olive Oil 500ml",
+    "category": "Groceries",
+    "stock_quantity": 8,
+    "reorder_level": 15,
+    "warehouse": "South",
+    "unit_cost": 8.4
+  },
+  {
+    "sku": "SKU-005",
+    "item_name": "Ceramic Mug",
+    "category": "Home",
+    "stock_quantity": 64,
+    "reorder_level": 20,
+    "warehouse": "North",
+    "unit_cost": 5.1
+  },
+  {
+    "sku": "SKU-006",
+    "item_name": "Bamboo Cutting Board",
+    "category": "Home",
+    "stock_quantity": 15,
+    "reorder_level": 15,
+    "warehouse": "Central",
+    "unit_cost": 12.0
+  },
+  {
+    "sku": "SKU-007",
+    "item_name": "Dark Chocolate Bar",
+    "category": "Snacks",
+    "stock_quantity": 140,
+    "reorder_level": 50,
+    "warehouse": "South",
+    "unit_cost": 2.1
+  },
+  {
+    "sku": "SKU-008",
+    "item_name": "Roasted Almonds 250g",
+    "category": "Snacks",
+    "stock_quantity": 5,
+    "reorder_level": 20,
+    "warehouse": "Central",
+    "unit_cost": 4.3
+  }
+]

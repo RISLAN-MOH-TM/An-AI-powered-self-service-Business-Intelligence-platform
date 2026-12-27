@@ -1,0 +1,13 @@
+order_id,order_date,category,region,quantity,revenue
+T-001,2025-05-01,Beverages,Colombo,2,37.0
+T-002,2025-05-02,Groceries,colombo ,3,18.6
+T-003,03/05/2025,,Kandy,1,14.0
+T-004,2025-05-04,Home,GALLE,-2,23.0
+T-005,not-a-date,Snacks,Galle,4,18.0
+T-006,2025-05-06,Beverages,Kandy,2,9999.0
+T-007,2025-05-07,Snacks,Colombo,3,23.4
+T-008,2025-05-08,Home,Colombo,1,22.0
+T-009,2025-05-09,Groceries,Kandy,2,28.0
+T-010,2025-05-10,Beverages,Negombo,5,
+T-001,2025-05-01,Beverages,Colombo,2,37.0
+T-011,2025-05-11,Snacks,Colombo,abc,15.0

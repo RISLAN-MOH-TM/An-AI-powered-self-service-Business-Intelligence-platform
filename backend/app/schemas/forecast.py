@@ -1,0 +1,28 @@
+from datetime import datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class ForecastRequest(BaseModel):
+    date_column: str = Field(min_length=1, max_length=200)
+    target_column: str = Field(min_length=1, max_length=200)
+    frequency: Literal["D", "W", "M"] = "D"
+    horizon: int = Field(default=14, ge=1, le=90)
+    test_ratio: float = Field(default=0.2, ge=0.1, le=0.4)
+
+
+class ForecastRunOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    dataset_id: str
+    date_column: str
+    target_column: str
+    frequency: str
+    horizon: int
+    baseline_metrics_json: dict[str, Any]
+    rf_metrics_json: dict[str, Any]
+    forecast_series_json: dict[str, Any]
+    shap_summary_json: dict[str, Any]
+    created_at: datetime

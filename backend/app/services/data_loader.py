@@ -1,0 +1,213 @@
+import hashlib
+import json
+import uuid
+from pathlib import Path
+from typing import Optional
+
+import pandas as pd
+from fastapi import HTTPException, UploadFile, status
+
+from app.core.config import get_settings
+
+ALLOWED_EXTENSIONS = {".csv": "csv", ".xlsx": "xlsx", ".json": "json"}
+MAX_ROWS_GUARD = 250_000
+MAX_COLS_GUARD = 200
+
+
+def _sanitize_columns(df: pd.DataFrame) -> pd.DataFrame:
+    cleaned = []
+    seen: dict[str, int] = {}
+    for idx, raw_name in enumerate(df.columns):
+        name = str(raw_name).strip()
+        if not name:
+            name = f"column_{idx + 1}"
+        count = seen.get(name, 0)
+        seen[name] = count + 1
+        if count > 0:
+            name = f"{name}_{count + 1}"
+        cleaned.append(name)
+    df = df.copy()
+    df.columns = cleaned
+    return df
+
+
+def _validate_dataframe_shape(df: pd.DataFrame) -> None:
+    if df.empty or len(df.columns) == 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="The uploaded dataset contains no rows or columns.",
+        )
+    if len(df) > MAX_ROWS_GUARD or len(df.columns) > MAX_COLS_GUARD:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"Dataset exceeds prototype limits "
+                f"(max {MAX_ROWS_GUARD:,} rows and {MAX_COLS_GUARD} columns)."
+            ),
+        )
+
+
+def list_excel_sheets(file_path: Path) -> list[str]:
+    try:
+        with pd.ExcelFile(file_path, engine="openpyxl") as excel:
+            return list(excel.sheet_names)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unable to read Excel workbook: {type(exc).__name__}.",
+        ) from exc
+
+
+def load_all_excel_sheets(file_path: Path) -> dict[str, pd.DataFrame]:
+    """Load every non-empty worksheet in an Excel workbook as sanitized DataFrames."""
+    sheets = list_excel_sheets(file_path)
+    loaded: dict[str, pd.DataFrame] = {}
+    with pd.ExcelFile(file_path, engine="openpyxl") as excel:
+        for name in sheets:
+            try:
+                df = pd.read_excel(excel, sheet_name=name)
+                if not df.empty and len(df.columns) > 0:
+                    loaded[name] = _sanitize_columns(df)
+            except Exception:
+                continue
+    return loaded
+
+
+def load_dataframe_from_file(
+    file_path: Path,
+    file_type: str,
+    sheet_name: Optional[str] = None,
+) -> tuple[pd.DataFrame, Optional[str]]:
+    selected_sheet: Optional[str] = None
+    try:
+        if file_type == "csv":
+            try:
+                df = pd.read_csv(file_path, encoding="utf-8-sig")
+            except UnicodeDecodeError:
+                df = pd.read_csv(file_path, encoding="latin-1")
+        elif file_type == "xlsx":
+            sheets = list_excel_sheets(file_path)
+            if not sheets:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Excel workbook contains no worksheets.",
+                )
+            selected_sheet = sheet_name if sheet_name else sheets[0]
+            if selected_sheet not in sheets:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Worksheet '{selected_sheet}' not found. Available: {', '.join(sheets)}.",
+                )
+            df = pd.read_excel(file_path, sheet_name=selected_sheet, engine="openpyxl")
+        elif file_type == "json":
+            raw = json.loads(file_path.read_text(encoding="utf-8"))
+            if not isinstance(raw, list) or not raw or not all(isinstance(r, dict) for r in raw):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="JSON files must contain a non-empty array of flat objects.",
+                )
+            for row in raw[:100]:
+                for val in row.values():
+                    if isinstance(val, (dict, list)):
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="Nested JSON objects or arrays are not supported in the core prototype.",
+                        )
+            df = pd.DataFrame(raw)
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Unsupported file format. Only CSV, XLSX, and JSON are accepted.",
+            )
+    except HTTPException:
+        raise
+    except pd.errors.EmptyDataError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="The uploaded file is empty.",
+        ) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Could not parse the uploaded {file_type.upper()} file.",
+        ) from exc
+
+    df = _sanitize_columns(df)
+    _validate_dataframe_shape(df)
+    return df, selected_sheet
+
+
+def save_original_upload(upload: UploadFile) -> tuple[Path, str, str, str]:
+    """Validate extension and size, store under a random server filename, return (path, file_type, safe_name, sha256)."""
+    settings = get_settings()
+    raw_name = Path(upload.filename or "").name
+    ext = Path(raw_name).suffix.lower()
+    if ext not in ALLOWED_EXTENSIONS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unsupported file extension. Allowed formats: .csv, .xlsx, .json.",
+        )
+    file_type = ALLOWED_EXTENSIONS[ext]
+
+    originals_dir = settings.upload_path / "originals"
+    originals_dir.mkdir(parents=True, exist_ok=True)
+    stored_path = originals_dir / f"{uuid.uuid4()}{ext}"
+
+    max_bytes = settings.MAX_UPLOAD_MB * 1024 * 1024
+    total = 0
+    digest = hashlib.sha256()
+
+    try:
+        with stored_path.open("wb") as out:
+            while True:
+                chunk = upload.file.read(1024 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_bytes:
+                    out.close()
+                    stored_path.unlink(missing_ok=True)
+                    raise HTTPException(
+                        status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                        detail=f"File exceeds the {settings.MAX_UPLOAD_MB} MB upload limit.",
+                    )
+                digest.update(chunk)
+                out.write(chunk)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        stored_path.unlink(missing_ok=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to store uploaded file.",
+        ) from exc
+
+    if total == 0:
+        stored_path.unlink(missing_ok=True)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Uploaded file is empty.",
+        )
+
+    return stored_path, file_type, raw_name or f"dataset{ext}", digest.hexdigest()
+
+
+def write_version_snapshot(df: pd.DataFrame, dataset_id: str, version_number: int) -> Path:
+    """Persist a working DataFrame as a Parquet snapshot for fast DuckDB querying and rollback."""
+    settings = get_settings()
+    versions_dir = settings.upload_path / "versions" / dataset_id
+    versions_dir.mkdir(parents=True, exist_ok=True)
+    out_path = versions_dir / f"v{version_number}.parquet"
+
+    safe_df = df.copy()
+    for col in safe_df.columns:
+        if safe_df[col].dtype == "object":
+            safe_df[col] = safe_df[col].apply(
+                lambda v: None if pd.isna(v) else str(v)
+            )
+    safe_df.to_parquet(out_path, index=False)
+    return out_path
+
+
+def load_version_snapshot(snapshot_path: str | Path) -> pd.DataFrame:
+    return pd.read_parquet(Path(snapshot_path))

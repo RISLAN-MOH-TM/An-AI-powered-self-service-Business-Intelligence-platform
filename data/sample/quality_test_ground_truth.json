@@ -1,0 +1,45 @@
+{
+  "description": "Synthetic QA dataset with known injected issues for Precision/Recall/F1 evaluation.",
+  "expected_issues": [
+    {
+      "issue_type": "missing_values",
+      "column_name": "category",
+      "affected_count": 1
+    },
+    {
+      "issue_type": "missing_values",
+      "column_name": "revenue",
+      "affected_count": 1
+    },
+    {
+      "issue_type": "duplicate_rows",
+      "column_name": null,
+      "affected_count": 1
+    },
+    {
+      "issue_type": "inconsistent_format",
+      "column_name": "region",
+      "affected_count": 2
+    },
+    {
+      "issue_type": "invalid_type",
+      "column_name": "order_date",
+      "affected_count": 1
+    },
+    {
+      "issue_type": "invalid_type",
+      "column_name": "quantity",
+      "affected_count": 1
+    },
+    {
+      "issue_type": "invalid_value",
+      "column_name": "quantity",
+      "affected_count": 1
+    },
+    {
+      "issue_type": "potential_outlier",
+      "column_name": "revenue",
+      "affected_count": 1
+    }
+  ]
+}
