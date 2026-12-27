@@ -384,6 +384,278 @@ def list_query_history(
     return [QueryHistoryOut.model_validate(r) for r in rows]
 
 
+@router.get("/datasets/{dataset_id}/queries/{query_id}", response_model=QueryResultOut)
+def get_saved_query_result(
+    dataset_id: str,
+    query_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Restore a saved query from history — re-runs approved read-only SQL in DuckDB (no LLM call)."""
+    dataset = get_owned_dataset(dataset_id, current_user, db)
+    record = db.get(QueryHistory, query_id)
+    if record is None or record.dataset_id != dataset.id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Query history item not found.",
+        )
+
+    if record.execution_status != "success" or not record.validated_sql:
+        return QueryResultOut(
+            query_id=record.id,
+            question=record.question,
+            generated_sql=record.generated_sql,
+            validated_sql=record.validated_sql,
+            explanation=record.explanation,
+            provider=record.provider,
+            model=record.model,
+            validation_status=record.validation_status,
+            execution_status=record.execution_status,
+            latency_ms=record.latency_ms,
+            error_message=record.error_message,
+        )
+
+    version = get_active_version(dataset, db)
+    settings = get_settings()
+    column_types = {
+        c.column_name: (c.confirmed_type or c.inferred_type) for c in dataset.columns
+    }
+    extra_tables = {}
+    if dataset.file_type == "xlsx" and Path(dataset.original_path).exists():
+        try:
+            extra_tables = load_all_excel_sheets(Path(dataset.original_path))
+        except Exception:
+            extra_tables = {}
+
+    try:
+        exec_res = execute_readonly_duckdb_query(
+            snapshot_path=version.snapshot_path,
+            validated_sql=record.validated_sql,
+            column_types=column_types,
+            max_rows=settings.MAX_QUERY_ROWS,
+            timeout_seconds=settings.QUERY_TIMEOUT_SECONDS,
+            extra_tables=extra_tables or None,
+        )
+    except Exception:
+        return QueryResultOut(
+            query_id=record.id,
+            question=record.question,
+            generated_sql=record.generated_sql,
+            validated_sql=record.validated_sql,
+            explanation=record.explanation,
+            provider=record.provider,
+            model=record.model,
+            validation_status=record.validation_status,
+            execution_status="failed",
+            latency_ms=record.latency_ms,
+            error_message="Saved SQL could not be re-executed on the current dataset version.",
+        )
+
+    chart = recommend_chart(exec_res["columns"], exec_res["rows"], record.question)
+    return QueryResultOut(
+        query_id=record.id,
+        question=record.question,
+        generated_sql=record.generated_sql,
+        validated_sql=record.validated_sql,
+        explanation=record.explanation,
+        provider=record.provider,
+        model=record.model,
+        validation_status=record.validation_status,
+        execution_status="success",
+        columns=exec_res["columns"],
+        rows=exec_res["rows"],
+        row_count=exec_res["row_count"],
+        truncated=exec_res["truncated"],
+        latency_ms=exec_res["latency_ms"],
+        chart=chart,
+    )
+
+
+@router.get("/datasets/{dataset_id}/duckdb/catalog")
+def get_duckdb_catalog(
+    dataset_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Return all DuckDB views, columns, types, and sandbox settings for this dataset."""
+    import duckdb as _duckdb
+
+    dataset = get_owned_dataset(dataset_id, current_user, db)
+    version = get_active_version(dataset, db)
+    settings = get_settings()
+
+    type_map = {
+        "integer": "BIGINT",
+        "float": "DOUBLE",
+        "boolean": "BOOLEAN",
+        "date": "DATE",
+        "datetime": "TIMESTAMP",
+        "categorical": "VARCHAR",
+        "text": "VARCHAR",
+    }
+
+    views: list[dict] = [
+        {
+            "name": APPROVED_TABLE_NAME,
+            "kind": "active_snapshot",
+            "row_count": int(dataset.row_count),
+            "column_count": int(dataset.column_count),
+            "columns": [
+                {
+                    "name": c.column_name,
+                    "logical_type": c.confirmed_type or c.inferred_type,
+                    "duckdb_type": type_map.get(c.confirmed_type or c.inferred_type, "VARCHAR"),
+                }
+                for c in dataset.columns
+            ],
+        }
+    ]
+
+    if dataset.file_type == "xlsx" and Path(dataset.original_path).exists():
+        try:
+            loaded_sheets = load_all_excel_sheets(Path(dataset.original_path))
+            for sheet_name, sheet_df in loaded_sheets.items():
+                views.append(
+                    {
+                        "name": sheet_name,
+                        "kind": "excel_sheet",
+                        "row_count": int(len(sheet_df)),
+                        "column_count": int(len(sheet_df.columns)),
+                        "columns": [
+                            {
+                                "name": str(col),
+                                "logical_type": str(sheet_df[col].dtype),
+                                "duckdb_type": (
+                                    "BIGINT"
+                                    if "int" in str(sheet_df[col].dtype)
+                                    else "DOUBLE"
+                                    if "float" in str(sheet_df[col].dtype)
+                                    else "BOOLEAN"
+                                    if "bool" in str(sheet_df[col].dtype)
+                                    else "VARCHAR"
+                                ),
+                            }
+                            for col in sheet_df.columns
+                        ],
+                    }
+                )
+        except Exception:
+            pass
+
+    return {
+        "engine": "DuckDB",
+        "version": getattr(_duckdb, "__version__", "unknown"),
+        "mode": "isolated :memory: (read-only)",
+        "external_access": False,
+        "memory_limit": "512MB",
+        "max_rows": settings.MAX_QUERY_ROWS,
+        "timeout_seconds": settings.QUERY_TIMEOUT_SECONDS,
+        "snapshot_version": version.version_number,
+        "views": views,
+    }
+
+
+@router.post("/datasets/{dataset_id}/duckdb/sql")
+def run_duckdb_explorer_sql(
+    dataset_id: str,
+    payload: SqlValidateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Execute a direct SQL query from the DuckDB Explorer through the exact same SQLGlot read-only guard."""
+    dataset = get_owned_dataset(dataset_id, current_user, db)
+    version = get_active_version(dataset, db)
+    settings = get_settings()
+
+    allowed_cols = [c.column_name for c in dataset.columns]
+    column_types = {
+        c.column_name: (c.confirmed_type or c.inferred_type) for c in dataset.columns
+    }
+    extra_tables = {}
+    extra_tables_schema = {}
+    if dataset.file_type == "xlsx" and Path(dataset.original_path).exists():
+        try:
+            loaded_sheets = load_all_excel_sheets(Path(dataset.original_path))
+            for sheet_name, sheet_df in loaded_sheets.items():
+                extra_tables[sheet_name] = sheet_df
+                extra_tables_schema[sheet_name] = [str(c) for c in sheet_df.columns]
+        except Exception:
+            extra_tables = {}
+            extra_tables_schema = {}
+
+    val = validate_read_only_sql(
+        payload.sql,
+        allowed_columns=allowed_cols,
+        approved_table=APPROVED_TABLE_NAME,
+        max_rows=settings.MAX_QUERY_ROWS,
+        allowed_tables=extra_tables_schema or None,
+    )
+    if not val.valid or not val.safe_sql:
+        record_audit_event(
+            db,
+            event_type="duckdb_explorer.blocked",
+            user_id=current_user.id,
+            resource_type="dataset",
+            resource_id=dataset.id,
+            details={"reason": val.reason, "code": val.code},
+        )
+        db.commit()
+        return {
+            "validation_status": "rejected",
+            "execution_status": "blocked",
+            "validated_sql": None,
+            "reason": val.reason,
+            "code": val.code,
+            "columns": [],
+            "rows": [],
+            "row_count": 0,
+            "truncated": False,
+            "latency_ms": 0,
+        }
+
+    try:
+        exec_res = execute_readonly_duckdb_query(
+            snapshot_path=version.snapshot_path,
+            validated_sql=val.safe_sql,
+            column_types=column_types,
+            max_rows=settings.MAX_QUERY_ROWS,
+            timeout_seconds=settings.QUERY_TIMEOUT_SECONDS,
+            extra_tables=extra_tables or None,
+        )
+    except Exception as exc:
+        err_msg = "Query timed out." if isinstance(exc, TimeoutError) else str(exc)
+        return {
+            "validation_status": "approved",
+            "execution_status": "failed",
+            "validated_sql": val.safe_sql,
+            "reason": err_msg,
+            "code": "execution_error",
+            "columns": [],
+            "rows": [],
+            "row_count": 0,
+            "truncated": False,
+            "latency_ms": 0,
+        }
+
+    record_audit_event(
+        db,
+        event_type="duckdb_explorer.executed",
+        user_id=current_user.id,
+        resource_type="dataset",
+        resource_id=dataset.id,
+        details={"row_count": exec_res["row_count"], "latency_ms": exec_res["latency_ms"]},
+    )
+    db.commit()
+    return {
+        "validation_status": "approved",
+        "execution_status": "success",
+        "validated_sql": val.safe_sql,
+        "reason": "Query executed safely in read-only DuckDB.",
+        "code": "ok",
+        **exec_res,
+    }
+
+
 @router.get("/datasets/{dataset_id}/kpis", response_model=DatasetKpisOut)
 def get_dataset_kpis(
     dataset_id: str,

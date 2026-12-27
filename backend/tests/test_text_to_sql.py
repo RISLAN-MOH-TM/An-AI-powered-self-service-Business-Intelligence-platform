@@ -73,6 +73,16 @@ def test_end_to_end_nl_query_duckdb_and_chart(client: TestClient):
     assert history.status_code == 200
     assert len(history.json()) == 1
 
+    # Verify saved query can be restored instantly from DuckDB with zero LLM call
+    saved_id = history.json()[0]["id"]
+    restored = client.get(f"/api/v1/datasets/{ds['id']}/queries/{saved_id}", headers=headers)
+    assert restored.status_code == 200, restored.text
+    r_body = restored.json()
+    assert r_body["execution_status"] == "success"
+    assert r_body["row_count"] == 4
+    assert r_body["question"] == "Which product category generated the highest revenue?"
+    assert len(r_body["rows"]) == 4
+
     # Verify role-based KPIs via DuckDB
     kpis = client.get(f"/api/v1/datasets/{ds['id']}/kpis", headers=headers)
     assert kpis.status_code == 200
@@ -316,3 +326,31 @@ def test_cross_sheet_join_query_works_without_switching(client: TestClient):
     assert body["execution_status"] == "success"
     assert body["row_count"] == 3
     assert set(body["columns"]) == {"city", "total_stock"}
+
+
+def test_duckdb_explorer_catalog_select_and_block(client: TestClient):
+    headers, ds = _upload_retail(client, "duckdb_ui@example.com")
+
+    cat = client.get(f"/api/v1/datasets/{ds['id']}/duckdb/catalog", headers=headers)
+    assert cat.status_code == 200, cat.text
+    c_body = cat.json()
+    assert c_body["engine"] == "DuckDB"
+    assert c_body["external_access"] is False
+    assert c_body["views"][0]["name"] == "uploaded_data"
+
+    ok = client.post(
+        f"/api/v1/datasets/{ds['id']}/duckdb/sql",
+        headers=headers,
+        json={"sql": "SELECT category, COUNT(*) AS cnt FROM uploaded_data GROUP BY category"},
+    )
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["execution_status"] == "success"
+    assert ok.json()["row_count"] == 4
+
+    blocked = client.post(
+        f"/api/v1/datasets/{ds['id']}/duckdb/sql",
+        headers=headers,
+        json={"sql": "DELETE FROM uploaded_data"},
+    )
+    assert blocked.status_code == 200
+    assert blocked.json()["execution_status"] == "blocked"

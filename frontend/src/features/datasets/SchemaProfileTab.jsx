@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Check, Save } from "lucide-react";
 import { apiRequest } from "../../api/client.js";
+import DuckDbExplorerTab from "../duckdb/DuckDbExplorerTab.jsx";
 
 const DATA_TYPES = ["integer", "float", "boolean", "date", "datetime", "categorical", "text"];
 const ROLES = [
@@ -242,6 +243,8 @@ export default function SchemaProfileTab({ dataset, onDatasetUpdated }) {
           )}
         </div>
       </section>
+
+      <DuckDbExplorerTab dataset={dataset} />
     </div>
   );
 }

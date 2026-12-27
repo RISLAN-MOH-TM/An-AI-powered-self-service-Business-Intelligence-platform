@@ -23,13 +23,23 @@ function toNumber(val) {
   return null;
 }
 
+function formatCompact(num) {
+  if (!Number.isFinite(num)) return "";
+  const abs = Math.abs(num);
+  if (abs >= 1_000_000) return `${(num / 1_000_000).toFixed(2)}M`;
+  if (abs >= 1_000) return `${(num / 1_000).toFixed(1)}k`;
+  return Number.isInteger(num) ? num.toString() : num.toFixed(1);
+}
+
 function inferAxes(rows, columns = []) {
   const cols = columns.length > 0 ? columns : Object.keys(rows[0] || {});
   const numericCols = [];
   const labelCols = [];
 
   for (const col of cols) {
-    const nonNull = rows.map((r) => r[col]).filter((v) => v !== null && v !== undefined && v !== "");
+    const nonNull = rows
+      .map((r) => r[col])
+      .filter((v) => v !== null && v !== undefined && v !== "");
     if (nonNull.length === 0) {
       labelCols.push(col);
       continue;
@@ -47,7 +57,7 @@ function inferAxes(rows, columns = []) {
   };
 }
 
-export default function PlotlyChart({ data, layout = {}, height = 340 }) {
+export default function PlotlyChart({ data, layout = {}, height = 370 }) {
   const containerRef = useRef(null);
   const { theme } = useTheme();
   const isDark = theme === "dark";
@@ -59,15 +69,15 @@ export default function PlotlyChart({ data, layout = {}, height = 340 }) {
     const isPie = data.some((t) => t.type === "pie");
     const gridColor = isDark ? "rgba(56, 189, 248, 0.10)" : "#E2EBF4";
     const lineColor = isDark ? "rgba(56, 189, 248, 0.24)" : "#CBD8E6";
-    const textColor = isDark ? "#A8C0D6" : "#334A63";
+    const textColor = isDark ? "#B7CDE3" : "#334A63";
     const legendColor = isDark ? "#9FB7CF" : "#475E78";
 
     const baseLayout = {
       autosize: true,
       height,
       margin: isPie
-        ? { t: 24, r: 24, b: 40, l: 24 }
-        : { t: 28, r: 20, b: 52, l: 58 },
+        ? { t: 28, r: 28, b: 48, l: 28 }
+        : { t: 32, r: 24, b: 64, l: 66 },
       paper_bgcolor: "transparent",
       plot_bgcolor: "transparent",
       font: {
@@ -77,11 +87,14 @@ export default function PlotlyChart({ data, layout = {}, height = 340 }) {
       },
       legend: {
         orientation: "h",
-        y: isPie ? -0.05 : -0.22,
+        y: isPie ? -0.06 : -0.24,
+        x: 0.5,
+        xanchor: "center",
         font: { size: 11, color: legendColor },
       },
+      hovermode: isPie ? "closest" : "x unified",
       hoverlabel: {
-        bgcolor: isDark ? "#0D1B2E" : "#0F1F33",
+        bgcolor: isDark ? "#0A1628" : "#0F1F33",
         bordercolor: isDark ? "#22D3EE" : "#0284C7",
         font: { color: "#FFFFFF", size: 12 },
       },
@@ -92,11 +105,13 @@ export default function PlotlyChart({ data, layout = {}, height = 340 }) {
         gridcolor: gridColor,
         linecolor: lineColor,
         zeroline: false,
+        automargin: true,
       };
       baseLayout.yaxis = {
         gridcolor: gridColor,
         linecolor: lineColor,
         zeroline: false,
+        automargin: true,
       };
     }
 
@@ -150,7 +165,10 @@ export function buildQueryPlotlyData(
     const valueKey = yKeys[0];
     const pairs = rows
       .map((r) => ({
-        label: r[labelKey] === null || r[labelKey] === undefined ? "Blank" : String(r[labelKey]),
+        label:
+          r[labelKey] === null || r[labelKey] === undefined
+            ? "Blank"
+            : String(r[labelKey]),
         val: toNumber(r[valueKey]),
       }))
       .filter((p) => p.val !== null && p.val > 0);
@@ -163,26 +181,76 @@ export function buildQueryPlotlyData(
       };
     }
 
-    // Group long tails past 10 slices so the pie stays legible
     const topPairs = pairs.slice(0, 10);
     if (pairs.length > 10) {
       const rest = pairs.slice(10).reduce((acc, p) => acc + p.val, 0);
       topPairs.push({ label: "Other", val: Number(rest.toFixed(2)) });
     }
+    const total = topPairs.reduce((acc, p) => acc + p.val, 0);
 
     return {
       data: [
         {
           type: "pie",
-          hole: 0.48,
+          hole: 0.56,
           labels: topPairs.map((p) => p.label),
           values: topPairs.map((p) => p.val),
-          marker: { colors: LEDGER_CHART_PALETTE },
-          textinfo: "label+percent",
-          hovertemplate: "%{label}: %{value:,} (%{percent})<extra></extra>",
+          marker: {
+            colors: LEDGER_CHART_PALETTE,
+            line: { color: "rgba(5, 11, 20, 0.35)", width: 1.5 },
+          },
+          textinfo: "percent",
+          textposition: "inside",
+          insidetextorientation: "horizontal",
+          hovertemplate: "<b>%{label}</b><br>%{value:,.2f} (%{percent})<extra></extra>",
+          pull: topPairs.map((_, i) => (i === 0 ? 0.03 : 0)),
         },
       ],
-      layout: {},
+      layout: {
+        annotations: [
+          {
+            text: `<b>${formatCompact(total)}</b><br><span style="font-size:11px;opacity:0.75">Total</span>`,
+            x: 0.5,
+            y: 0.5,
+            showarrow: false,
+            font: { size: 18 },
+          },
+        ],
+      },
+      note: "",
+    };
+  }
+
+  if (chartType === "hbar") {
+    const labelKey = xKey || Object.keys(rows[0])[0];
+    const valueKey = yKeys[0];
+    const ordered = [...rows].reverse();
+    return {
+      data: [
+        {
+          type: "bar",
+          orientation: "h",
+          name: valueKey,
+          y: ordered.map((r) => String(r[labelKey] ?? "Blank")),
+          x: ordered.map((r) => toNumber(r[valueKey])),
+          text: ordered.map((r) => formatCompact(toNumber(r[valueKey]) ?? NaN)),
+          textposition: "outside",
+          cliponaxis: false,
+          marker: {
+            color: ordered.map((_, idx) =>
+              LEDGER_CHART_PALETTE[idx % LEDGER_CHART_PALETTE.length]
+            ),
+            opacity: 0.92,
+          },
+          hovertemplate: "<b>%{y}</b>: %{x:,.2f}<extra></extra>",
+        },
+      ],
+      layout: {
+        xaxis: { title: valueKey },
+        yaxis: { automargin: true },
+        margin: { t: 24, r: 52, b: 50, l: 140 },
+        hovermode: "y unified",
+      },
       note: "",
     };
   }
@@ -204,11 +272,21 @@ export function buildQueryPlotlyData(
           mode: "markers",
           x: rows.map((r) => toNumber(r[xNumKey]) ?? r[xNumKey]),
           y: rows.map((r) => toNumber(r[yNumKey]) ?? r[yNumKey]),
-          marker: { color: LEDGER_CHART_PALETTE[0], size: 8, opacity: 0.9 },
+          marker: {
+            color: LEDGER_CHART_PALETTE[0],
+            size: 10,
+            opacity: 0.85,
+            line: { color: "#FFFFFF", width: 1 },
+          },
           name: yNumKey,
+          hovertemplate: `${xNumKey}: %{x:,.2f}<br>${yNumKey}: %{y:,.2f}<extra></extra>`,
         },
       ],
-      layout: { xaxis: { title: xNumKey }, yaxis: { title: yNumKey } },
+      layout: {
+        xaxis: { title: xNumKey },
+        yaxis: { title: yNumKey },
+        hovermode: "closest",
+      },
       note: "",
     };
   }
@@ -221,30 +299,50 @@ export function buildQueryPlotlyData(
         name: yk,
         x: rows.map((r) => r[xKey]),
         y: rows.map((r) => toNumber(r[yk])),
+        fill: idx === 0 ? "tozeroy" : "none",
+        fillcolor: idx === 0 ? "rgba(14, 165, 233, 0.14)" : undefined,
         line: {
           color: LEDGER_CHART_PALETTE[idx % LEDGER_CHART_PALETTE.length],
-          width: 2.5,
+          width: 2.75,
+          shape: "spline",
+          smoothing: 0.65,
         },
-        marker: { size: 6 },
+        marker: {
+          size: 6,
+          line: { color: "#0A1424", width: 1 },
+        },
+        hovertemplate: `<b>${yk}</b>: %{y:,.2f}<extra></extra>`,
       })),
       layout: { xaxis: { title: xKey }, yaxis: { title: yKeys.join(", ") } },
       note: "",
     };
   }
 
+  // Polished Vertical Bar Chart with smart data labels
+  const showLabels = rows.length <= 15 && yKeys.length === 1;
   return {
     data: yKeys.map((yk, idx) => ({
       type: "bar",
       name: yk,
       x: rows.map((r) => r[xKey]),
       y: rows.map((r) => toNumber(r[yk])),
+      text: showLabels
+        ? rows.map((r) => formatCompact(toNumber(r[yk]) ?? NaN))
+        : undefined,
+      textposition: showLabels ? "outside" : undefined,
+      cliponaxis: false,
       marker: {
-        color: LEDGER_CHART_PALETTE[idx % LEDGER_CHART_PALETTE.length],
-        line: { width: 0 },
+        color:
+          yKeys.length === 1 && rows.length <= 8
+            ? rows.map((_, rIdx) => LEDGER_CHART_PALETTE[rIdx % LEDGER_CHART_PALETTE.length])
+            : LEDGER_CHART_PALETTE[idx % LEDGER_CHART_PALETTE.length],
+        opacity: 0.92,
       },
+      hovertemplate: `<b>%{x}</b><br>${yk}: %{y:,.2f}<extra></extra>`,
     })),
     layout: {
       barmode: yKeys.length > 1 ? "group" : "relative",
+      bargap: 0.28,
       xaxis: { title: xKey || "" },
       yaxis: { title: yKeys.join(", ") },
     },

@@ -1,13 +1,66 @@
 import React, { useEffect, useState } from "react";
-import { ChevronDown, ChevronUp, RefreshCw, ShieldCheck, ShieldX, Sparkles } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronUp,
+  Download,
+  History,
+  RefreshCw,
+  ShieldCheck,
+  ShieldX,
+  Sparkles,
+} from "lucide-react";
 import { apiRequest } from "../../api/client.js";
 import PlotlyChart, { buildQueryPlotlyData } from "../../components/PlotlyChart.jsx";
+
+function exportRowsToCsv(columns, rows, filename = "query_results.csv") {
+  if (!columns?.length || !rows?.length) return;
+  const escape = (val) => {
+    const s = val === null || val === undefined ? "" : String(val);
+    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const lines = [
+    columns.map(escape).join(","),
+    ...rows.map((r) => columns.map((c) => escape(r[c])).join(",")),
+  ];
+  const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function computeResultStats(rows, columns) {
+  if (!rows?.length || !columns?.length) return null;
+  for (const col of columns) {
+    const nums = rows
+      .map((r) => {
+        const v = r[col];
+        if (typeof v === "number" && Number.isFinite(v)) return v;
+        if (typeof v === "string" && v.trim() !== "") {
+          const n = Number(v.replace(/,/g, ""));
+          if (Number.isFinite(n)) return n;
+        }
+        return null;
+      })
+      .filter((n) => n !== null);
+    if (nums.length > 0 && nums.length === rows.filter((r) => r[col] !== null && r[col] !== "").length) {
+      const sum = nums.reduce((a, b) => a + b, 0);
+      const avg = sum / nums.length;
+      const max = Math.max(...nums);
+      return { column: col, sum, avg, max };
+    }
+  }
+  return null;
+}
 
 export default function AiQueryTab({ dataset }) {
   const [question, setQuestion] = useState("");
   const [provider, setProvider] = useState("");
   const [llmStatus, setLlmStatus] = useState(null);
   const [running, setRunning] = useState(false);
+  const [restoringId, setRestoringId] = useState(null);
   const [result, setResult] = useState(null);
   const [chartOverride, setChartOverride] = useState(null);
   const [showSql, setShowSql] = useState(true);
@@ -15,7 +68,6 @@ export default function AiQueryTab({ dataset }) {
   const [sheets, setSheets] = useState([]);
   const [error, setError] = useState("");
 
-  // Dynamic AI-generated / schema-aware suggestions (no hardcoded questions)
   const [suggestions, setSuggestions] = useState([]);
   const [suggestMeta, setSuggestMeta] = useState({ source: "", note: "" });
   const [suggestLoading, setSuggestLoading] = useState(false);
@@ -41,6 +93,22 @@ export default function AiQueryTab({ dataset }) {
     }
   }
 
+  async function restoreSavedQuery(queryId, fallbackQuestion = "") {
+    setRestoringId(queryId);
+    setError("");
+    setChartOverride(null);
+    if (fallbackQuestion) setQuestion(fallbackQuestion);
+    try {
+      const res = await apiRequest(`/datasets/${dataset.id}/queries/${queryId}`);
+      setResult(res);
+      setQuestion(res.question || fallbackQuestion);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setRestoringId(null);
+    }
+  }
+
   async function loadSideData() {
     try {
       const [status, hist, sheetInfo] = await Promise.all([
@@ -55,16 +123,24 @@ export default function AiQueryTab({ dataset }) {
       setProvider((prev) => prev || activeProv);
       setHistory(hist);
       setSheets(sheetInfo.sheets || []);
-      return activeProv;
+      return { activeProv, hist };
     } catch {
-      return "";
+      return { activeProv: "", hist: [] };
     }
   }
 
   useEffect(() => {
     let active = true;
-    loadSideData().then((activeProv) => {
-      if (active) loadSuggestions(activeProv);
+    setResult(null);
+    setChartOverride(null);
+    loadSideData().then(({ activeProv, hist }) => {
+      if (!active) return;
+      loadSuggestions(activeProv);
+      // Automatically reopen the most recent saved successful answer so the view isn't blank
+      const latestSuccess = (hist || []).find((h) => h.execution_status === "success");
+      if (latestSuccess) {
+        restoreSavedQuery(latestSuccess.id, latestSuccess.question);
+      }
     });
     return () => {
       active = false;
@@ -99,9 +175,14 @@ export default function AiQueryTab({ dataset }) {
       ? buildQueryPlotlyData(result.rows, result.chart, chartOverride, result.columns)
       : { data: [], layout: {}, note: "" };
 
+  const numericStats =
+    result && result.execution_status === "success"
+      ? computeResultStats(result.rows, result.columns)
+      : null;
+
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-[260px_1fr] gap-7 items-start">
-      <aside className="space-y-6">
+    <div className="grid grid-cols-1 lg:grid-cols-[276px_1fr] gap-7 items-start">
+      <aside className="space-y-5">
         {sheets.length > 1 && (
           <div className="ledger-panel p-4 space-y-3">
             <div>
@@ -112,7 +193,7 @@ export default function AiQueryTab({ dataset }) {
                 Ask one question across any sheet — no switching needed.
               </p>
             </div>
-            <div className="space-y-2.5 max-h-64 overflow-auto pr-1">
+            <div className="space-y-2.5 max-h-60 overflow-auto pr-1">
               {sheets.map((s) => (
                 <details key={s.name} open={s.name === dataset.sheet_name} className="group">
                   <summary className="cursor-pointer flex items-center justify-between gap-2 text-xs list-none">
@@ -152,33 +233,56 @@ export default function AiQueryTab({ dataset }) {
           </ul>
         </div>
 
-        <div className="ledger-panel p-4">
-          <p className="text-xs font-semibold text-ink mb-2.5">
-            Recent questions
-          </p>
+        {/* Interactive Saved History */}
+        <div className="ledger-panel p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-semibold text-ink inline-flex items-center gap-1.5">
+              <History className="w-3.5 h-3.5 text-ledger-700" />
+              Recent questions
+            </p>
+            <span className="text-[11px] text-muted tabular-nums">{history.length}</span>
+          </div>
           {history.length === 0 ? (
-            <p className="text-xs text-muted">No questions asked yet.</p>
+            <p className="text-xs text-muted">No saved questions yet.</p>
           ) : (
-            <ul className="space-y-2.5 max-h-64 overflow-auto">
-              {history.slice(0, 12).map((h) => (
-                <li key={h.id}>
-                  <button
-                    onClick={() => setQuestion(h.question)}
-                    className="w-full text-left text-xs text-ink hover:text-ledger-700 leading-snug flex items-start gap-2"
-                  >
-                    <span
-                      className={`mt-1.5 w-1.5 h-1.5 rounded-full shrink-0 ${
-                        h.execution_status === "success"
-                          ? "bg-shield-500"
-                          : h.execution_status === "blocked"
-                          ? "bg-risk-600"
-                          : "bg-signal-600"
+            <ul className="space-y-1.5 max-h-80 overflow-auto pr-1">
+              {history.slice(0, 20).map((h) => {
+                const isSelected = result?.query_id === h.id;
+                const isRestoring = restoringId === h.id;
+                return (
+                  <li key={h.id}>
+                    <button
+                      type="button"
+                      onClick={() => restoreSavedQuery(h.id, h.question)}
+                      className={`w-full text-left rounded-md px-2.5 py-2 text-xs leading-snug transition-colors border ${
+                        isSelected
+                          ? "bg-ledger-50 border-ledger-200 text-ink"
+                          : "border-transparent hover:bg-surface-muted text-ink/90"
                       }`}
-                    />
-                    <span>{h.question}</span>
-                  </button>
-                </li>
-              ))}
+                    >
+                      <div className="flex items-start gap-2">
+                        <span
+                          className={`mt-1.5 w-1.5 h-1.5 rounded-full shrink-0 ${
+                            h.execution_status === "success"
+                              ? "bg-shield-500"
+                              : h.execution_status === "blocked"
+                              ? "bg-risk-600"
+                              : "bg-signal-600"
+                          }`}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="line-clamp-2">{h.question}</p>
+                          <p className="text-[10px] text-muted mt-1 tabular-nums">
+                            {isRestoring
+                              ? "Loading saved result..."
+                              : `${h.row_count ?? 0} rows • ${new Date(h.created_at).toLocaleDateString()}`}
+                          </p>
+                        </div>
+                      </div>
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>
@@ -187,10 +291,7 @@ export default function AiQueryTab({ dataset }) {
       <div className="space-y-6 min-w-0">
         <form onSubmit={handleAsk} className="ledger-panel p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <label
-              htmlFor="nl-question"
-              className="text-sm font-semibold text-ink"
-            >
+            <label htmlFor="nl-question" className="text-sm font-semibold text-ink">
               Ask a question in English
             </label>
             {llmStatus && (
@@ -224,13 +325,12 @@ export default function AiQueryTab({ dataset }) {
             <button
               type="submit"
               disabled={running || !question.trim()}
-              className="rounded-md bg-ledger-600 hover:bg-ledger-500 disabled:opacity-60 text-white font-medium px-5 py-2.5 text-sm transition-colors shrink-0"
+              className="cyan-cta-btn rounded-lg disabled:opacity-60 font-medium px-5 py-2.5 text-sm shrink-0"
             >
-              {running ? "Running..." : "Ask question"}
+              {running ? "Analyzing..." : "Ask question"}
             </button>
           </div>
 
-          {/* Dataset-specific AI suggestions */}
           <div className="space-y-2.5 pt-1">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs text-muted">
@@ -311,20 +411,14 @@ export default function AiQueryTab({ dataset }) {
                     onClick={() => setShowSql((s) => !s)}
                     className="text-xs font-medium text-muted hover:text-ledger-700 inline-flex items-center gap-1"
                   >
-                    {showSql ? (
-                      <ChevronUp className="w-3.5 h-3.5" />
-                    ) : (
-                      <ChevronDown className="w-3.5 h-3.5" />
-                    )}
+                    {showSql ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                     {showSql ? "Hide SQL" : "Show SQL"}
                   </button>
                 )}
               </div>
 
               {result.explanation && (
-                <p className="text-sm text-ink leading-relaxed">
-                  {result.explanation}
-                </p>
+                <p className="text-sm text-ink leading-relaxed">{result.explanation}</p>
               )}
               {result.clarification_needed && (
                 <p className="text-sm text-signal-700 bg-signal-50 border border-signal-200 rounded-md p-3">
@@ -345,30 +439,86 @@ export default function AiQueryTab({ dataset }) {
 
             {result.execution_status === "success" && (
               <section className="ledger-panel p-5 space-y-5">
+                {/* Summary KPI Strip */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div className="rounded-lg border border-line bg-paper/70 px-3.5 py-2.5">
+                    <p className="text-[11px] text-muted">Rows returned</p>
+                    <p className="text-lg font-semibold text-ink tabular-nums">
+                      {result.row_count.toLocaleString()}
+                    </p>
+                  </div>
+                  {numericStats && (
+                    <>
+                      <div className="rounded-lg border border-line bg-paper/70 px-3.5 py-2.5">
+                        <p className="text-[11px] text-muted truncate">
+                          Total {numericStats.column}
+                        </p>
+                        <p className="text-lg font-semibold text-ledger-700 tabular-nums">
+                          {numericStats.sum.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                        </p>
+                      </div>
+                      <div className="rounded-lg border border-line bg-paper/70 px-3.5 py-2.5">
+                        <p className="text-[11px] text-muted truncate">
+                          Average {numericStats.column}
+                        </p>
+                        <p className="text-lg font-semibold text-ink tabular-nums">
+                          {numericStats.avg.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                        </p>
+                      </div>
+                      <div className="rounded-lg border border-line bg-paper/70 px-3.5 py-2.5">
+                        <p className="text-[11px] text-muted truncate">
+                          Peak {numericStats.column}
+                        </p>
+                        <p className="text-lg font-semibold text-shield-400 tabular-nums">
+                          {numericStats.max.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                        </p>
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {/* Chart Controls + Export */}
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <p className="text-sm font-semibold text-ink tabular-nums">
-                    {result.row_count} row{result.row_count === 1 ? "" : "s"}
-                    {result.truncated ? " (capped at limit)" : ""}
-                  </p>
-                  <div className="inline-flex border border-line rounded-md overflow-hidden">
-                    {["bar", "line", "pie", "scatter", "table"].map((t) => {
-                      const active =
-                        (chartOverride || result.chart?.chart_type) === t;
+                  <div className="inline-flex flex-wrap border border-line rounded-md overflow-hidden">
+                    {[
+                      { id: "bar", label: "Bar" },
+                      { id: "hbar", label: "H-Bar" },
+                      { id: "line", label: "Area Line" },
+                      { id: "pie", label: "Donut" },
+                      { id: "scatter", label: "Scatter" },
+                      { id: "table", label: "Table" },
+                    ].map((t) => {
+                      const active = (chartOverride || result.chart?.chart_type) === t.id;
                       return (
                         <button
-                          key={t}
-                          onClick={() => setChartOverride(t)}
-                          className={`text-xs px-3 py-1.5 capitalize border-r last:border-r-0 border-line transition-colors ${
+                          key={t.id}
+                          onClick={() => setChartOverride(t.id)}
+                          className={`text-xs px-3 py-1.5 border-r last:border-r-0 border-line transition-colors ${
                             active
                               ? "bg-ledger-600 text-white font-medium"
                               : "bg-surface text-muted hover:text-ink hover:bg-surface-muted"
                           }`}
                         >
-                          {t}
+                          {t.label}
                         </button>
                       );
                     })}
                   </div>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      exportRowsToCsv(
+                        result.columns,
+                        result.rows,
+                        `${dataset.name.replace(/\s+/g, "_")}_result.csv`
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-md border border-line-strong bg-surface hover:bg-surface-muted px-3 py-1.5 text-xs font-medium text-ink transition-colors"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Export CSV
+                  </button>
                 </div>
 
                 {result.chart?.chart_type === "kpi" && !chartOverride ? (
@@ -379,7 +529,9 @@ export default function AiQueryTab({ dataset }) {
                     </p>
                   </div>
                 ) : plotlySpec.data.length > 0 ? (
-                  <PlotlyChart data={plotlySpec.data} layout={plotlySpec.layout} />
+                  <div className="rounded-lg border border-line bg-paper/45 p-3">
+                    <PlotlyChart data={plotlySpec.data} layout={plotlySpec.layout} />
+                  </div>
                 ) : plotlySpec.note ? (
                   <p className="rounded-md border border-line bg-paper px-3.5 py-2.5 text-xs text-muted">
                     {plotlySpec.note}
