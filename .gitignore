@@ -32,6 +32,8 @@ backend/uploads/*
 data/processed/*
 !data/processed/.gitkeep
 
+# Local dataset binaries (licensed / large; documented in docs/dataset-card.md)
+online+retail/
 # Agent run artifacts
 .agents/
 # OS / IDE

@@ -123,11 +123,11 @@ def profile_dataframe(df: pd.DataFrame) -> list[dict[str, Any]]:
 
     for col in df.columns:
         series = df[col]
-        # Treat blank strings as missing for accurate profiling stats
+        # Treat blank strings as missing for accurate profiling stats (vectorized)
         if series.dtype == "object" or pd.api.types.is_string_dtype(series):
-            stripped = series.apply(lambda v: None if pd.isna(v) or str(v).strip() == "" else v)
-            null_count = int(stripped.isna().sum())
-            non_null_series = stripped.dropna()
+            missing_mask = series.isna() | (series.astype(str).str.strip() == "")
+            null_count = int(missing_mask.sum())
+            non_null_series = series[~missing_mask]
         else:
             null_count = int(series.isna().sum())
             non_null_series = series.dropna()

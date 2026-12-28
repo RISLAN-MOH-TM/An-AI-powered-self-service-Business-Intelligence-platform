@@ -38,7 +38,12 @@ def build_forecast_digest(run_data: dict[str, Any], dataset_name: str = "dataset
     """Summarize a ForecastRun into compact, exact numbers for grounded LLM prompts."""
     freq_word = _FREQ_WORDS.get(run_data.get("frequency", "D"), "daily")
     target = run_data.get("target_column", "value")
-    target_label = "record count" if target == "__row_count__" else target
+    if target == "__row_count__":
+        target_label = "record count"
+    elif target == "__computed_revenue__":
+        target_label = "total revenue (Quantity × Unit Price)"
+    else:
+        target_label = target
 
     history = (run_data.get("forecast_series_json") or {}).get("history") or []
     future = (run_data.get("forecast_series_json") or {}).get("future") or []

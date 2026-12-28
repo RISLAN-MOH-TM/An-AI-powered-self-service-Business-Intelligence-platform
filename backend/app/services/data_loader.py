@@ -10,7 +10,7 @@ from fastapi import HTTPException, UploadFile, status
 from app.core.config import get_settings
 
 ALLOWED_EXTENSIONS = {".csv": "csv", ".xlsx": "xlsx", ".json": "json"}
-MAX_ROWS_GUARD = 250_000
+MAX_ROWS_GUARD = 1_000_000
 MAX_COLS_GUARD = 200
 
 
@@ -202,9 +202,12 @@ def write_version_snapshot(df: pd.DataFrame, dataset_id: str, version_number: in
     safe_df = df.copy()
     for col in safe_df.columns:
         if safe_df[col].dtype == "object":
-            safe_df[col] = safe_df[col].apply(
-                lambda v: None if pd.isna(v) else str(v)
-            )
+            # Vectorized string conversion preserves None/NaN while avoiding slow Python row loops
+            mask = safe_df[col].notna()
+            converted = pd.Series([None] * len(safe_df), index=safe_df.index, dtype="string")
+            if mask.any():
+                converted.loc[mask] = safe_df.loc[mask, col].astype(str)
+            safe_df[col] = converted
     safe_df.to_parquet(out_path, index=False)
     return out_path
 

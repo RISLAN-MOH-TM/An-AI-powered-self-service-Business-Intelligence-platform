@@ -7,6 +7,9 @@ from pydantic import BaseModel, ConfigDict, Field
 class ForecastRequest(BaseModel):
     date_column: str = Field(min_length=1, max_length=200)
     target_column: str = Field(min_length=1, max_length=200)
+    quantity_column: str | None = Field(default=None, max_length=200)
+    unit_price_column: str | None = Field(default=None, max_length=200)
+    exclude_negative: bool = True
     frequency: Literal["D", "W", "M"] = "D"
     horizon: int = Field(default=14, ge=1, le=90)
     test_ratio: float = Field(default=0.2, ge=0.1, le=0.4)

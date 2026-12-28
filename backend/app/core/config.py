@@ -25,7 +25,7 @@ class Settings(BaseSettings):
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
 
     UPLOAD_DIR: str = "./uploads"
-    MAX_UPLOAD_MB: int = 25
+    MAX_UPLOAD_MB: int = 50
     MAX_QUERY_ROWS: int = 500
     QUERY_TIMEOUT_SECONDS: int = 10
 

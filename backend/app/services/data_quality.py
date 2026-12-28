@@ -18,38 +18,38 @@ def _is_missing_series(series: pd.Series) -> pd.Series:
 
 
 def _detect_format_inconsistencies(series: pd.Series) -> tuple[int, list[dict[str, Any]]]:
-    """Detect strings differing only by leading/trailing whitespace or casing."""
+    """Detect strings differing only by leading/trailing whitespace or casing (vectorized via value_counts)."""
     mask = ~_is_missing_series(series)
     values = series[mask].astype(str)
     if values.empty:
         return 0, []
 
+    vc = values.value_counts()
     groups: dict[str, dict[str, int]] = {}
-    for raw in values:
+    for raw, count in vc.items():
         key = raw.strip().lower()
         if not key:
             continue
         bucket = groups.setdefault(key, {})
-        bucket[raw] = bucket.get(raw, 0) + 1
+        bucket[raw] = bucket.get(raw, 0) + int(count)
 
     affected = 0
     examples: list[dict[str, Any]] = []
-    for key, variants in groups.items():
+    for _key, variants in groups.items():
         has_whitespace_diff = any(v != v.strip() for v in variants)
         if len(variants) > 1 or has_whitespace_diff:
-            # Canonical = trimmed most common variant
             canonical = max(variants.items(), key=lambda kv: (kv[1], kv[0] == kv[0].strip()))[0].strip()
-            for variant, count in variants.items():
-                if variant != canonical:
-                    affected += count
-            examples.append(
-                {
-                    "canonical": canonical,
-                    "variants": sorted(variants.keys())[:5],
-                    "affected_rows": sum(c for v, c in variants.items() if v != canonical),
-                }
-            )
-    return affected, examples[:5]
+            diff_rows = sum(c for v, c in variants.items() if v != canonical)
+            affected += diff_rows
+            if len(examples) < 5:
+                examples.append(
+                    {
+                        "canonical": canonical,
+                        "variants": sorted(variants.keys())[:5],
+                        "affected_rows": diff_rows,
+                    }
+                )
+    return affected, examples
 
 
 def _run_expectation_contract(

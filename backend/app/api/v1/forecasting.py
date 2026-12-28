@@ -48,6 +48,9 @@ def create_forecast(
         frequency=payload.frequency,
         horizon=payload.horizon,
         test_ratio=payload.test_ratio,
+        quantity_column=payload.quantity_column,
+        unit_price_column=payload.unit_price_column,
+        exclude_negative=payload.exclude_negative,
     )
 
     run = ForecastRun(

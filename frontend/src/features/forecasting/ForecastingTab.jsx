@@ -44,14 +44,21 @@ export default function ForecastingTab({ dataset }) {
       c.semantic_role !== "identifier"
   );
 
+  const qtyCol = columns.find((c) => c.semantic_role === "quantity")?.column_name || "";
+  const priceCol = columns.find((c) => c.semantic_role === "unit_price")?.column_name || "";
+  const canComputeRevenue = Boolean(qtyCol && priceCol && qtyCol !== priceCol);
+
   const defaultDate = dateCandidates[0]?.column_name || columns[0]?.column_name || "";
+  const revenueCol = numericCandidates.find((c) => c.semantic_role === "revenue")?.column_name;
   const defaultTarget =
-    numericCandidates.find((c) => c.semantic_role === "revenue")?.column_name ||
+    revenueCol ||
+    (canComputeRevenue ? "__computed_revenue__" : "") ||
     numericCandidates[0]?.column_name ||
     "__row_count__";
 
   const [dateCol, setDateCol] = useState(defaultDate);
   const [targetCol, setTargetCol] = useState(defaultTarget);
+  const [excludeNegative, setExcludeNegative] = useState(true);
   const [frequency, setFrequency] = useState("D");
   const [horizon, setHorizon] = useState(14);
   const [running, setRunning] = useState(false);
@@ -155,6 +162,9 @@ export default function ForecastingTab({ dataset }) {
         body: {
           date_column: dateCol,
           target_column: targetCol,
+          quantity_column: targetCol === "__computed_revenue__" ? qtyCol : undefined,
+          unit_price_column: targetCol === "__computed_revenue__" ? priceCol : undefined,
+          exclude_negative: excludeNegative,
           frequency,
           horizon: Number(horizon),
           test_ratio: 0.2,
@@ -270,6 +280,11 @@ export default function ForecastingTab({ dataset }) {
               className="ledger-input w-full px-3 py-2 text-sm"
             >
               <option value="__row_count__">Record count (rows per period)</option>
+              {canComputeRevenue && (
+                <option value="__computed_revenue__">
+                  Total Revenue ({qtyCol} × {priceCol})
+                </option>
+              )}
               {columns.map((c) => (
                 <option key={c.id} value={c.column_name}>
                   {c.column_name} ({c.confirmed_type || c.inferred_type})
@@ -312,6 +327,16 @@ export default function ForecastingTab({ dataset }) {
             {running ? "Training..." : "Run forecast"}
           </button>
         </div>
+
+        <label className="inline-flex items-center gap-2 text-xs text-muted cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={excludeNegative}
+            onChange={(e) => setExcludeNegative(e.target.checked)}
+            className="rounded border-line-strong text-ledger-600 focus:ring-ledger-500"
+          />
+          Exclude negative values / returns (e.g. cancelled retail invoices)
+        </label>
       </form>
 
       {error && (

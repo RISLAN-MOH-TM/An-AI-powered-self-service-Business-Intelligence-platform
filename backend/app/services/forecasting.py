@@ -14,6 +14,7 @@ from app.services.explainability import compute_shap_explanation
 _FREQ_MAP = {"D": "D", "W": "W-SUN", "M": "ME"}
 _MIN_PERIODS = {"D": 14, "W": 10, "M": 10}
 ROW_COUNT_TARGET = "__row_count__"
+COMPUTED_REVENUE_TARGET = "__computed_revenue__"
 
 
 def _parse_dates_flexible(series: pd.Series) -> pd.Series:
@@ -127,25 +128,57 @@ def run_retail_forecast(
     frequency: str = "D",
     horizon: int = 14,
     test_ratio: float = 0.2,
+    quantity_column: str | None = None,
+    unit_price_column: str | None = None,
+    exclude_negative: bool = True,
 ) -> dict[str, Any]:
     """Prepare time series, compare Naïve Persistence baseline vs Random Forest chronologically, compute SHAP."""
     if date_column not in df.columns:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Date column '{date_column}' not found.")
 
     use_row_count = target_column == ROW_COUNT_TARGET
-    if not use_row_count and target_column not in df.columns:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Target column '{target_column}' not found.")
+    use_computed_revenue = target_column == COMPUTED_REVENUE_TARGET
 
-    if use_row_count:
+    if use_computed_revenue:
+        if not quantity_column or quantity_column not in df.columns:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Computed revenue requires a valid quantity_column.",
+            )
+        if not unit_price_column or unit_price_column not in df.columns:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Computed revenue requires a valid unit_price_column.",
+            )
+        work = df[[date_column, quantity_column, unit_price_column]].copy()
+        work["_dt"] = _parse_dates_flexible(work[date_column])
+        qty = _parse_numeric_flexible(work[quantity_column])
+        price = _parse_numeric_flexible(work[unit_price_column])
+        work["_y"] = qty * price
+        invalid_targets = int(work["_y"].isna().sum())
+        negative_rows_excluded = 0
+        if exclude_negative:
+            neg_mask = qty.notna() & price.notna() & ((qty < 0) | (price < 0))
+            negative_rows_excluded = int(neg_mask.sum())
+            work = work.loc[~neg_mask]
+    elif use_row_count:
         work = df[[date_column]].copy()
         work["_dt"] = _parse_dates_flexible(work[date_column])
         work["_y"] = 1.0
         invalid_targets = 0
+        negative_rows_excluded = 0
     else:
+        if target_column not in df.columns:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Target column '{target_column}' not found.")
         work = df[[date_column, target_column]].copy()
         work["_dt"] = _parse_dates_flexible(work[date_column])
         work["_y"] = _parse_numeric_flexible(work[target_column])
         invalid_targets = int(work["_y"].isna().sum())
+        negative_rows_excluded = 0
+        if exclude_negative:
+            neg_mask = work["_y"].notna() & (work["_y"] < 0)
+            negative_rows_excluded = int(neg_mask.sum())
+            work = work.loc[~neg_mask]
 
     invalid_dates = int(work["_dt"].isna().sum())
     work = work.dropna(subset=["_dt", "_y"]).sort_values("_dt")
@@ -266,6 +299,7 @@ def run_retail_forecast(
             "data_quality_notes": {
                 "invalid_dates_dropped": invalid_dates,
                 "invalid_targets_dropped": invalid_targets,
+                "negative_returns_excluded": negative_rows_excluded,
                 "missing_periods_filled_zero": missing_periods,
             },
             "feature_columns": feature_cols,
