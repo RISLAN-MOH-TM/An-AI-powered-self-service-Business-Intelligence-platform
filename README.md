@@ -1,6 +1,10 @@
 # AI-Powered Self-Service Business Intelligence Platform
 
+RISLAN MOHAMED MT
+
 Final-year BSc (Hons) Computer Science (Artificial Intelligence & Data Science) project.
+
+GoldSmith, University Of London
 
 > Copyright (c) 2026 RISLAN-MOH-TM. All rights reserved. This repository is
 > the author's original work and is published for viewing only. Copying,
