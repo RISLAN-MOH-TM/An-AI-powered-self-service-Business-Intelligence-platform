@@ -1,6 +1,6 @@
 from collections.abc import Generator
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, inspect, select, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.core.config import get_settings
@@ -40,7 +40,77 @@ def get_db() -> Generator[Session, None, None]:
         db.close()
 
 
+def _ensure_user_rbac_columns() -> None:
+    """Safely add RBAC columns to existing `users` tables without losing data."""
+    inspector = inspect(engine)
+    if "users" not in inspector.get_table_names():
+        return
+    existing_cols = {c["name"] for c in inspector.get_columns("users")}
+    dialect = engine.dialect.name
+
+    alters: list[str] = []
+    if "role" not in existing_cols:
+        alters.append("ALTER TABLE users ADD COLUMN role VARCHAR(24) NOT NULL DEFAULT 'user'")
+    if "is_active" not in existing_cols:
+        default_bool = "TRUE" if dialect == "postgresql" else "1"
+        alters.append(f"ALTER TABLE users ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT {default_bool}")
+    if "must_change_password" not in existing_cols:
+        default_bool = "FALSE" if dialect == "postgresql" else "0"
+        alters.append(
+            f"ALTER TABLE users ADD COLUMN must_change_password BOOLEAN NOT NULL DEFAULT {default_bool}"
+        )
+
+    if alters:
+        with engine.begin() as conn:
+            for stmt in alters:
+                conn.execute(text(stmt))
+
+
+def _bootstrap_admin_from_env() -> None:
+    """Create or promote the configured ADMIN_EMAIL account on startup."""
+    settings = get_settings()
+    admin_email = (settings.ADMIN_EMAIL or "").strip().lower()
+    admin_password = settings.ADMIN_PASSWORD or ""
+    if not admin_email:
+        return
+
+    from app.core.security import hash_password
+    from app.models.user import User
+    from app.models.workspace import Workspace
+
+    with SessionLocal() as db:
+        existing = db.scalar(select(User).where(User.email == admin_email))
+        if existing is not None:
+            if existing.role != "admin" or not existing.is_active:
+                existing.role = "admin"
+                existing.is_active = True
+                db.commit()
+            return
+        if len(admin_password) < 8:
+            return
+        admin_user = User(
+            email=admin_email,
+            full_name=settings.ADMIN_FULL_NAME.strip() or "System Admin",
+            password_hash=hash_password(admin_password),
+            role="admin",
+            is_active=True,
+            must_change_password=False,
+        )
+        db.add(admin_user)
+        db.flush()
+        db.add(
+            Workspace(
+                user_id=admin_user.id,
+                name="Admin Workspace",
+                description="Default workspace for the system administrator.",
+            )
+        )
+        db.commit()
+
+
 def init_db() -> None:
     import app.models  # noqa: F401 - register all ORM models
 
     Base.metadata.create_all(bind=engine)
+    _ensure_user_rbac_columns()
+    _bootstrap_admin_from_env()

@@ -8,11 +8,12 @@ from app.models.dataset import (
 )
 from app.models.forecast import ForecastRun
 from app.models.query import QueryHistory
-from app.models.user import User
+from app.models.user import PasswordResetRequest, User
 from app.models.workspace import Workspace
 
 __all__ = [
     "User",
+    "PasswordResetRequest",
     "Workspace",
     "Dataset",
     "DatasetVersion",

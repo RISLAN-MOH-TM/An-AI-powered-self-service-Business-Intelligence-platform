@@ -20,7 +20,7 @@ from app.schemas.query import (
     SqlValidateResponse,
 )
 from app.services.audit import record_audit_event
-from app.services.data_loader import load_all_excel_sheets
+from app.services.data_loader import load_all_excel_sheets, resolve_storage_path
 from app.services.duckdb_engine import execute_readonly_duckdb_query
 from app.services.llm import LLMProvider, get_provider_status
 from app.services.sql_security import APPROVED_TABLE_NAME, validate_read_only_sql
@@ -63,9 +63,9 @@ def suggest_dataset_questions(
         for c in dataset.columns
     ]
     extra_tables_schema = {}
-    if dataset.file_type == "xlsx" and Path(dataset.original_path).exists():
+    if dataset.file_type == "xlsx" and resolve_storage_path(dataset.original_path).exists():
         try:
-            loaded_sheets = load_all_excel_sheets(Path(dataset.original_path))
+            loaded_sheets = load_all_excel_sheets(resolve_storage_path(dataset.original_path))
             for sheet_name, sheet_df in loaded_sheets.items():
                 extra_tables_schema[sheet_name] = [str(c) for c in sheet_df.columns]
         except Exception:
@@ -137,9 +137,9 @@ def ask_natural_language_query(
     # For multi-sheet Excel workbooks, expose every sheet safely for querying & JOINs
     extra_tables = {}
     extra_tables_schema = {}
-    if dataset.file_type == "xlsx" and Path(dataset.original_path).exists():
+    if dataset.file_type == "xlsx" and resolve_storage_path(dataset.original_path).exists():
         try:
-            loaded_sheets = load_all_excel_sheets(Path(dataset.original_path))
+            loaded_sheets = load_all_excel_sheets(resolve_storage_path(dataset.original_path))
             for sheet_name, sheet_df in loaded_sheets.items():
                 extra_tables[sheet_name] = sheet_df
                 extra_tables_schema[sheet_name] = [str(c) for c in sheet_df.columns]
@@ -421,9 +421,9 @@ def get_saved_query_result(
         c.column_name: (c.confirmed_type or c.inferred_type) for c in dataset.columns
     }
     extra_tables = {}
-    if dataset.file_type == "xlsx" and Path(dataset.original_path).exists():
+    if dataset.file_type == "xlsx" and resolve_storage_path(dataset.original_path).exists():
         try:
-            extra_tables = load_all_excel_sheets(Path(dataset.original_path))
+            extra_tables = load_all_excel_sheets(resolve_storage_path(dataset.original_path))
         except Exception:
             extra_tables = {}
 
@@ -511,9 +511,9 @@ def get_duckdb_catalog(
         }
     ]
 
-    if dataset.file_type == "xlsx" and Path(dataset.original_path).exists():
+    if dataset.file_type == "xlsx" and resolve_storage_path(dataset.original_path).exists():
         try:
-            loaded_sheets = load_all_excel_sheets(Path(dataset.original_path))
+            loaded_sheets = load_all_excel_sheets(resolve_storage_path(dataset.original_path))
             for sheet_name, sheet_df in loaded_sheets.items():
                 views.append(
                     {
@@ -573,9 +573,9 @@ def run_duckdb_explorer_sql(
     }
     extra_tables = {}
     extra_tables_schema = {}
-    if dataset.file_type == "xlsx" and Path(dataset.original_path).exists():
+    if dataset.file_type == "xlsx" and resolve_storage_path(dataset.original_path).exists():
         try:
-            loaded_sheets = load_all_excel_sheets(Path(dataset.original_path))
+            loaded_sheets = load_all_excel_sheets(resolve_storage_path(dataset.original_path))
             for sheet_name, sheet_df in loaded_sheets.items():
                 extra_tables[sheet_name] = sheet_df
                 extra_tables_schema[sheet_name] = [str(c) for c in sheet_df.columns]

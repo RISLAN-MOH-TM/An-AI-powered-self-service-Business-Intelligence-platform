@@ -8,6 +8,7 @@ import duckdb
 import pandas as pd
 
 from app.core.config import get_settings
+from app.services.data_loader import resolve_storage_path
 from app.services.sql_security import APPROVED_TABLE_NAME
 
 
@@ -62,7 +63,7 @@ def execute_readonly_duckdb_query(
     row_cap = max_rows or settings.MAX_QUERY_ROWS
     timeout = timeout_seconds or settings.QUERY_TIMEOUT_SECONDS
 
-    df = pd.read_parquet(Path(snapshot_path))
+    df = pd.read_parquet(resolve_storage_path(snapshot_path))
     typed_df = _coerce_for_analytics(df, column_types)
 
     conn = duckdb.connect(database=":memory:")

@@ -37,7 +37,8 @@ services:
     ports:
       - "8000:8000"
     volumes:
-      - backend_uploads:/app/uploads
+      # Bind-mount local uploads folder so Docker and local uvicorn share the exact same datasets
+      - ./backend/uploads:/app/uploads
     depends_on:
       postgres:
         condition: service_healthy
@@ -68,4 +69,3 @@ services:
 
 volumes:
   postgres_data:
-  backend_uploads:

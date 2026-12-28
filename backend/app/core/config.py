@@ -39,6 +39,12 @@ class Settings(BaseSettings):
     GEMINI_API_KEY: str = ""
     GEMINI_MODEL: str = ""
 
+    # Optional initial admin bootstrap (used on startup if configured)
+    ADMIN_EMAIL: str = ""
+    ADMIN_PASSWORD: str = ""
+    ADMIN_FULL_NAME: str = "System Admin"
+    RESET_TOKEN_EXPIRE_MINUTES: int = 30
+
     @field_validator("MAX_UPLOAD_MB")
     @classmethod
     def validate_max_upload_mb(cls, value: int) -> int:

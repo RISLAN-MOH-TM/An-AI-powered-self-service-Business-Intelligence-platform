@@ -22,6 +22,7 @@ from app.services.data_loader import (
     load_all_excel_sheets,
     load_dataframe_from_file,
     load_version_snapshot,
+    resolve_storage_path,
     save_original_upload,
     write_version_snapshot,
 )
@@ -204,8 +205,8 @@ def delete_dataset(
     db: Session = Depends(get_db),
 ):
     dataset = get_owned_dataset(dataset_id, current_user, db)
-    orig_path = Path(dataset.original_path)
-    version_paths = [Path(v.snapshot_path) for v in dataset.versions]
+    orig_path = resolve_storage_path(dataset.original_path)
+    version_paths = [resolve_storage_path(v.snapshot_path) for v in dataset.versions]
 
     record_audit_event(
         db,
@@ -329,7 +330,7 @@ def list_dataset_sheets(
     dataset = get_owned_dataset(dataset_id, current_user, db)
     if dataset.file_type != "xlsx":
         return {"active_sheet": None, "sheets": []}
-    orig_path = Path(dataset.original_path)
+    orig_path = resolve_storage_path(dataset.original_path)
     if not orig_path.exists():
         return {"active_sheet": dataset.sheet_name, "sheets": []}
     loaded = load_all_excel_sheets(orig_path)
@@ -361,7 +362,7 @@ def switch_dataset_sheet(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Sheet switching is only supported for Excel (.xlsx) datasets.",
         )
-    df, selected_sheet = load_dataframe_from_file(Path(dataset.original_path), "xlsx", sheet_name)
+    df, selected_sheet = load_dataframe_from_file(resolve_storage_path(dataset.original_path), "xlsx", sheet_name)
     next_ver_num = max((v.version_number for v in dataset.versions), default=0) + 1
     snapshot_path = write_version_snapshot(df, dataset.id, next_ver_num)
     version = DatasetVersion(

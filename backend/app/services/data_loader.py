@@ -209,5 +209,27 @@ def write_version_snapshot(df: pd.DataFrame, dataset_id: str, version_number: in
     return out_path
 
 
+def resolve_storage_path(stored_path: str | Path) -> Path:
+    """Resolve a stored file path seamlessly across Windows local dev and Linux Docker.
+
+    If the exact absolute path exists (e.g. same OS), return it immediately.
+    Otherwise, map the relative path under `uploads/` into the current `UPLOAD_DIR`.
+    """
+    direct = Path(stored_path)
+    if direct.exists():
+        return direct
+
+    normalised = str(stored_path).replace("\\", "/")
+    marker = "/uploads/"
+    if marker in normalised:
+        rel = normalised.split(marker, 1)[1].lstrip("/")
+        candidate = get_settings().upload_path / rel
+        if candidate.exists():
+            return candidate
+        return candidate
+
+    return direct
+
+
 def load_version_snapshot(snapshot_path: str | Path) -> pd.DataFrame:
-    return pd.read_parquet(Path(snapshot_path))
+    return pd.read_parquet(resolve_storage_path(snapshot_path))

@@ -4,12 +4,14 @@ import {
   ChevronLeft,
   ChevronRight,
   FolderKanban,
+  KeyRound,
   LogOut,
   Menu,
   ShieldCheck,
   X,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext.jsx";
+import { apiRequest } from "../api/client.js";
 import { LedgerMark } from "../components/AuthExperience.jsx";
 import ThemeToggle from "../components/ThemeToggle.jsx";
 
@@ -20,6 +22,32 @@ export default function AppLayout() {
   const [mobileOpen, setMobileOpen] = useState(false);
   // Always start collapsed (hidden to icon rail) on sign-in / load; click › arrow to expand
   const [collapsed, setCollapsed] = useState(true);
+  const [showPwModal, setShowPwModal] = useState(false);
+  const [curPw, setCurPw] = useState("");
+  const [newPw, setNewPw] = useState("");
+  const [pwMsg, setPwMsg] = useState("");
+  const [pwErr, setPwErr] = useState("");
+
+  async function handlePasswordChange(e) {
+    e.preventDefault();
+    setPwErr("");
+    setPwMsg("");
+    try {
+      await apiRequest("/auth/change-password", {
+        method: "POST",
+        body: { current_password: curPw, new_password: newPw },
+      });
+      setPwMsg("Password updated successfully.");
+      setCurPw("");
+      setNewPw("");
+      window.setTimeout(() => {
+        setShowPwModal(false);
+        window.location.reload();
+      }, 900);
+    } catch (err) {
+      setPwErr(err.message);
+    }
+  }
 
   const railContent = (isCompact = false) => (
     <div className="flex flex-col h-full">
@@ -75,6 +103,33 @@ export default function AppLayout() {
             </>
           )}
         </NavLink>
+
+        {user?.role === "admin" && (
+          <NavLink
+            to="/admin"
+            title="Admin Control Center"
+            onClick={() => setMobileOpen(false)}
+            className={({ isActive }) =>
+              `relative flex items-center rounded-lg text-sm font-medium transition-colors ${
+                isCompact ? "justify-center p-2.5" : "gap-2.5 px-3 py-2"
+              } ${
+                isActive
+                  ? "bg-ledger-50 text-ledger-700 border border-ledger-200/70"
+                  : "text-muted hover:bg-surface-muted hover:text-ink border border-transparent"
+              }`
+            }
+          >
+            {({ isActive }) => (
+              <>
+                {isActive && !isCompact && (
+                  <span className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r bg-ledger-700 shadow-[0_0_8px_rgba(34,211,238,0.6)]" />
+                )}
+                <ShieldCheck className="w-4 h-4 shrink-0" />
+                {!isCompact && <span>Admin</span>}
+              </>
+            )}
+          </NavLink>
+        )}
       </nav>
 
       <div
@@ -187,11 +242,61 @@ export default function AppLayout() {
         </header>
 
         <main className="flex-1">
-          <div className="max-w-[1600px] mx-auto px-4 py-5 lg:px-7 lg:py-6">
+          <div className="max-w-[1600px] mx-auto px-4 py-5 lg:px-7 lg:py-6 space-y-4">
+            {user?.must_change_password && (
+              <div className="rounded-lg border border-signal-200 bg-signal-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-ink">
+                <span className="inline-flex items-center gap-2 font-medium">
+                  <KeyRound className="w-4 h-4 text-signal-600 shrink-0" />
+                  An administrator set a temporary password. Please change it to keep your account secure.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowPwModal(true)}
+                  className="rounded-md bg-signal-600 text-white px-3 py-1.5 font-semibold hover:opacity-90"
+                >
+                  Change password
+                </button>
+              </div>
+            )}
             <Outlet />
           </div>
         </main>
       </div>
+
+      {showPwModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <form onSubmit={handlePasswordChange} className="glass-auth-card w-full max-w-sm p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-lg font-bold text-ink">Change password</h2>
+              <button type="button" onClick={() => setShowPwModal(false)} className="text-muted hover:text-ink">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            {pwErr && <p className="rounded bg-risk-50 border border-risk-200 p-2 text-xs text-risk-700">{pwErr}</p>}
+            {pwMsg && <p className="rounded bg-shield-50 border border-shield-200 p-2 text-xs text-shield-400">{pwMsg}</p>}
+            <input
+              type="password"
+              required
+              placeholder="Current / temporary password"
+              value={curPw}
+              onChange={(e) => setCurPw(e.target.value)}
+              className="ledger-input w-full px-3 py-2 text-sm"
+            />
+            <input
+              type="password"
+              required
+              minLength={8}
+              placeholder="New password (8+ characters)"
+              value={newPw}
+              onChange={(e) => setNewPw(e.target.value)}
+              className="ledger-input w-full px-3 py-2 text-sm"
+            />
+            <button type="submit" className="cyan-cta-btn w-full rounded-lg py-2 text-sm font-semibold">
+              Update password
+            </button>
+          </form>
+        </div>
+      )}
     </div>
   );
 }
