@@ -7,12 +7,27 @@ from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.models.forecast import ForecastRun
 from app.models.user import User
-from app.schemas.forecast import ForecastRequest, ForecastRunOut
+from app.schemas.forecast import (
+    ForecastAiSummaryRequest,
+    ForecastAskRequest,
+    ForecastRequest,
+    ForecastRunOut,
+)
 from app.services.audit import record_audit_event
 from app.services.data_loader import load_version_snapshot
+from app.services.forecast_ai import (
+    answer_forecast_question,
+    generate_forecast_ai_summary,
+)
 from app.services.forecasting import run_retail_forecast
+from app.services.llm import LLMProvider
 
 router = APIRouter(tags=["forecasting"])
+
+
+def _get_forecast_llm_override() -> LLMProvider | None:
+    """Dependency hook for injecting a deterministic mock LLMProvider in tests."""
+    return None
 
 
 @router.post("/datasets/{dataset_id}/forecast", response_model=ForecastRunOut, status_code=status.HTTP_201_CREATED)
@@ -95,3 +110,66 @@ def get_forecast_run(
     if run is None or run.dataset_id != dataset.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Forecast run not found.")
     return ForecastRunOut.model_validate(run)
+
+
+def _run_to_dict(run: ForecastRun) -> dict:
+    return {
+        "id": run.id,
+        "date_column": run.date_column,
+        "target_column": run.target_column,
+        "frequency": run.frequency,
+        "horizon": run.horizon,
+        "baseline_metrics_json": run.baseline_metrics_json,
+        "rf_metrics_json": run.rf_metrics_json,
+        "forecast_series_json": run.forecast_series_json,
+        "shap_summary_json": run.shap_summary_json,
+    }
+
+
+@router.post("/datasets/{dataset_id}/forecast/{run_id}/ai-summary")
+def forecast_ai_summary(
+    dataset_id: str,
+    run_id: str,
+    payload: ForecastAiSummaryRequest | None = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    llm_override: LLMProvider | None = Depends(_get_forecast_llm_override),
+):
+    """Generate a plain-English AI summary and recommended action plan for a saved forecast run."""
+    dataset = get_owned_dataset(dataset_id, current_user, db)
+    run = db.get(ForecastRun, run_id)
+    if run is None or run.dataset_id != dataset.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Forecast run not found.")
+    req = payload or ForecastAiSummaryRequest()
+    return generate_forecast_ai_summary(
+        run_data=_run_to_dict(run),
+        dataset_name=dataset.name,
+        provider_name=req.provider,
+        model_name=req.model,
+        provider_instance=llm_override,
+    )
+
+
+@router.post("/datasets/{dataset_id}/forecast/{run_id}/ask")
+def ask_about_forecast(
+    dataset_id: str,
+    run_id: str,
+    payload: ForecastAskRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    llm_override: LLMProvider | None = Depends(_get_forecast_llm_override),
+):
+    """Interactive AI doubt-clearing chat grounded strictly in a saved forecast run's metrics and SHAP."""
+    dataset = get_owned_dataset(dataset_id, current_user, db)
+    run = db.get(ForecastRun, run_id)
+    if run is None or run.dataset_id != dataset.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Forecast run not found.")
+    return answer_forecast_question(
+        run_data=_run_to_dict(run),
+        dataset_name=dataset.name,
+        question=payload.question,
+        chat_history=[m.model_dump() for m in payload.history],
+        provider_name=payload.provider,
+        model_name=payload.model,
+        provider_instance=llm_override,
+    )

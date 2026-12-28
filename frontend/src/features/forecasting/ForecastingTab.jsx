@@ -1,7 +1,14 @@
 import React, { useEffect, useState } from "react";
-import { Info } from "lucide-react";
+import { Info, MessageSquare, RefreshCw, Send, Sparkles } from "lucide-react";
 import { apiRequest } from "../../api/client.js";
 import PlotlyChart from "../../components/PlotlyChart.jsx";
+
+const DOUBT_STARTERS = [
+  "What should I do next based on this forecast?",
+  "Can I trust this forecast accuracy?",
+  "Which factor influenced predictions the most?",
+  "Explain MAE and RMSE in simple words.",
+];
 
 const FEATURE_LABELS = {
   lag_1: "Previous period value",
@@ -51,16 +58,91 @@ export default function ForecastingTab({ dataset }) {
   const [run, setRun] = useState(null);
   const [error, setError] = useState("");
 
+  // AI Summary + Doubt-Clearing Chat state
+  const [llmProvider, setLlmProvider] = useState("");
+  const [llmStatus, setLlmStatus] = useState(null);
+  const [aiSummary, setAiSummary] = useState(null);
+  const [aiSummaryLoading, setAiSummaryLoading] = useState(false);
+  const [chatMessages, setChatMessages] = useState([]);
+  const [doubtInput, setDoubtInput] = useState("");
+  const [askingDoubt, setAskingDoubt] = useState(false);
+  const [followups, setFollowups] = useState(DOUBT_STARTERS);
+
+  async function fetchAiSummary(runId, prov = llmProvider) {
+    if (!runId) return;
+    setAiSummaryLoading(true);
+    try {
+      const data = await apiRequest(
+        `/datasets/${dataset.id}/forecast/${runId}/ai-summary`,
+        { method: "POST", body: { provider: prov || undefined } }
+      );
+      setAiSummary(data);
+    } catch {
+      setAiSummary(null);
+    } finally {
+      setAiSummaryLoading(false);
+    }
+  }
+
+  async function handleAskDoubt(textOverride = null) {
+    const q = (textOverride ?? doubtInput).trim();
+    if (!q || !run || askingDoubt) return;
+    const nextHistory = [...chatMessages, { role: "user", content: q }];
+    setChatMessages(nextHistory);
+    setDoubtInput("");
+    setAskingDoubt(true);
+    try {
+      const res = await apiRequest(
+        `/datasets/${dataset.id}/forecast/${run.id}/ask`,
+        {
+          method: "POST",
+          body: {
+            question: q,
+            history: chatMessages.slice(-6),
+            provider: llmProvider || undefined,
+          },
+        }
+      );
+      setChatMessages((prev) => [
+        ...prev,
+        { role: "assistant", content: res.answer, source: res.source, provider: res.provider },
+      ]);
+      if (Array.isArray(res.suggested_followups) && res.suggested_followups.length > 0) {
+        setFollowups(res.suggested_followups);
+      }
+    } catch (err) {
+      setChatMessages((prev) => [
+        ...prev,
+        { role: "assistant", content: `Could not answer right now: ${err.message}` },
+      ]);
+    } finally {
+      setAskingDoubt(false);
+    }
+  }
+
   useEffect(() => {
     setDateCol(defaultDate);
     setTargetCol(defaultTarget);
     setError("");
     setRun(null);
-    apiRequest(`/datasets/${dataset.id}/forecasts`)
-      .then((list) => {
-        if (list.length > 0) setRun(list[0]);
-      })
-      .catch(() => {});
+    setAiSummary(null);
+    setChatMessages([]);
+    setFollowups(DOUBT_STARTERS);
+
+    Promise.all([
+      apiRequest("/llm/status").catch(() => null),
+      apiRequest(`/datasets/${dataset.id}/forecasts`).catch(() => []),
+    ]).then(([status, list]) => {
+      const activeProv = status?.active_provider || "";
+      if (status) {
+        setLlmStatus(status);
+        setLlmProvider(activeProv);
+      }
+      if (list && list.length > 0) {
+        setRun(list[0]);
+        fetchAiSummary(list[0].id, activeProv);
+      }
+    });
   }, [dataset.id, dataset.sheet_name]);
 
   async function handleRun(e) {
@@ -79,6 +161,10 @@ export default function ForecastingTab({ dataset }) {
         },
       });
       setRun(res);
+      setAiSummary(null);
+      setChatMessages([]);
+      setFollowups(DOUBT_STARTERS);
+      fetchAiSummary(res.id, llmProvider);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -274,6 +360,174 @@ export default function ForecastingTab({ dataset }) {
 
       {run && (
         <div className="space-y-8">
+          {/* AI Forecast Summary & Recommended Actions */}
+          <section className="ledger-panel p-5 lg:p-6 space-y-4 border-ledger-200/80">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-lg bg-ledger-50 border border-ledger-200 text-ledger-700 flex items-center justify-center">
+                  <Sparkles className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-semibold text-ink">
+                    AI forecast summary & what to do next
+                  </h3>
+                  <p className="text-[11px] text-muted">
+                    {aiSummary?.source === "llm"
+                      ? `Written by AI (${aiSummary.provider}) from your forecast metrics and SHAP drivers`
+                      : "Plain-English summary grounded in your verified forecast numbers"}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {llmStatus && (
+                  <select
+                    value={llmProvider}
+                    onChange={(e) => setLlmProvider(e.target.value)}
+                    aria-label="AI provider"
+                    className="ledger-input text-xs px-2.5 py-1.5"
+                  >
+                    {Object.entries(llmStatus.providers).map(([name, info]) => (
+                      <option key={name} value={name}>
+                        {name}
+                        {info.configured ? "" : " (no key)"}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <button
+                  type="button"
+                  onClick={() => fetchAiSummary(run.id, llmProvider)}
+                  disabled={aiSummaryLoading}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-line-strong bg-surface hover:bg-surface-muted px-3 py-1.5 text-xs font-medium text-ink disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${aiSummaryLoading ? "animate-spin" : ""}`} />
+                  {aiSummaryLoading ? "Summarizing..." : "Refresh AI summary"}
+                </button>
+              </div>
+            </div>
+
+            {aiSummaryLoading && !aiSummary ? (
+              <p className="text-xs text-muted">Analyzing predictions, error metrics, and SHAP drivers...</p>
+            ) : aiSummary ? (
+              <div className="space-y-4">
+                <div className="rounded-lg bg-ledger-50 border border-ledger-200 px-4 py-3">
+                  <p className="text-sm font-semibold text-ink">{aiSummary.headline}</p>
+                  <p className="text-xs text-ink/90 mt-1.5 leading-relaxed">{aiSummary.summary}</p>
+                </div>
+
+                {aiSummary.recommended_actions?.length > 0 && (
+                  <div className="space-y-2">
+                    <p className="text-xs font-semibold text-shield-400">
+                      Recommended actions (what to do)
+                    </p>
+                    <ul className="space-y-2">
+                      {aiSummary.recommended_actions.map((action, idx) => (
+                        <li
+                          key={idx}
+                          className="flex items-start gap-2.5 text-xs text-ink leading-relaxed rounded-md border border-line bg-paper/60 px-3.5 py-2.5"
+                        >
+                          <span className="font-mono text-[11px] text-ledger-700 font-semibold shrink-0 mt-0.5">
+                            0{idx + 1}
+                          </span>
+                          <span>{action}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {aiSummary.confidence_note && (
+                  <p className="text-[11px] text-muted leading-relaxed">
+                    <strong className="text-ink/80">Note:</strong> {aiSummary.confidence_note}
+                  </p>
+                )}
+              </div>
+            ) : null}
+          </section>
+
+          {/* Interactive AI Doubt-Clearing Chat */}
+          <section className="ledger-panel p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <MessageSquare className="w-4 h-4 text-ledger-700" />
+                <h3 className="text-sm font-semibold text-ink">
+                  Clear doubts about this forecast (AI chat)
+                </h3>
+              </div>
+              {chatMessages.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChatMessages([]);
+                    setFollowups(DOUBT_STARTERS);
+                  }}
+                  className="text-[11px] text-muted hover:text-ink underline"
+                >
+                  Clear chat
+                </button>
+              )}
+            </div>
+
+            {chatMessages.length > 0 && (
+              <div className="space-y-3 max-h-72 overflow-auto pr-1">
+                {chatMessages.map((msg, idx) => (
+                  <div
+                    key={idx}
+                    className={`rounded-lg px-3.5 py-2.5 text-xs leading-relaxed ${
+                      msg.role === "user"
+                        ? "bg-ledger-600/20 border border-ledger-200/70 text-ink ml-8"
+                        : "bg-paper border border-line text-ink mr-8"
+                    }`}
+                  >
+                    <p className="text-[10px] font-semibold text-muted mb-1">
+                      {msg.role === "user" ? "You" : `AI Assistant${msg.provider ? ` (${msg.provider})` : ""}`}
+                    </p>
+                    <p className="whitespace-pre-wrap">{msg.content}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="flex flex-wrap gap-1.5">
+              {followups.map((q) => (
+                <button
+                  key={q}
+                  type="button"
+                  onClick={() => handleAskDoubt(q)}
+                  disabled={askingDoubt}
+                  className="text-[11px] rounded-full border border-line bg-paper hover:border-ledger-200 hover:bg-ledger-50 hover:text-ledger-700 text-muted px-3 py-1 transition-colors text-left"
+                >
+                  {q}
+                </button>
+              ))}
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleAskDoubt();
+              }}
+              className="flex flex-col sm:flex-row gap-2"
+            >
+              <input
+                type="text"
+                value={doubtInput}
+                onChange={(e) => setDoubtInput(e.target.value)}
+                placeholder="Ask a doubt, e.g. Should I prepare more stock for the peak date?"
+                className="ledger-input flex-1 px-3.5 py-2 text-sm"
+              />
+              <button
+                type="submit"
+                disabled={askingDoubt || !doubtInput.trim()}
+                className="cyan-cta-btn inline-flex items-center justify-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold disabled:opacity-60 shrink-0"
+              >
+                <Send className="w-3.5 h-3.5" />
+                {askingDoubt ? "Thinking..." : "Ask AI"}
+              </button>
+            </form>
+          </section>
+
           {/* Metric comparison strip */}
           <section className="ledger-panel grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-line">
             <div className="p-5">

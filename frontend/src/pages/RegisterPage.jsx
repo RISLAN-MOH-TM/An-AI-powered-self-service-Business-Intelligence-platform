@@ -80,7 +80,7 @@ export default function RegisterPage() {
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
               className="ledger-input w-full pl-10 pr-3.5 py-2.5 text-sm"
-              placeholder="Amina Perera"
+              placeholder="Rislan Mohamed"
             />
           </div>
         </div>

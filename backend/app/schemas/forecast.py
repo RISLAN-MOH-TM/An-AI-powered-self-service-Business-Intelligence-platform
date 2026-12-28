@@ -26,3 +26,20 @@ class ForecastRunOut(BaseModel):
     forecast_series_json: dict[str, Any]
     shap_summary_json: dict[str, Any]
     created_at: datetime
+
+
+class ForecastChatMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=2000)
+
+
+class ForecastAiSummaryRequest(BaseModel):
+    provider: str | None = None
+    model: str | None = None
+
+
+class ForecastAskRequest(BaseModel):
+    question: str = Field(min_length=2, max_length=1000)
+    history: list[ForecastChatMessage] = Field(default_factory=list)
+    provider: str | None = None
+    model: str | None = None

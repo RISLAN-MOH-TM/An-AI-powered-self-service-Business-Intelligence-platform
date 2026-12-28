@@ -733,3 +733,118 @@ def get_dataset_kpis(
         column_count=int(dataset.column_count),
         kpis=kpis[:6],
     )
+
+
+@router.get("/datasets/{dataset_id}/overview-charts")
+def get_dataset_overview_charts(
+    dataset_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Compute real BI Overview charts (trend line + up to 2 category breakdown bars) via DuckDB."""
+    dataset = get_owned_dataset(dataset_id, current_user, db)
+    version = get_active_version(dataset, db)
+    column_types = {c.column_name: (c.confirmed_type or c.inferred_type) for c in dataset.columns}
+
+    def _q(name: str) -> str:
+        return '"' + name.replace('"', '""') + '"'
+
+    date_cols = [
+        c.column_name
+        for c in dataset.columns
+        if c.semantic_role == "date" or (c.confirmed_type or c.inferred_type) in {"date", "datetime"}
+    ]
+    num_cols = [
+        c.column_name
+        for c in dataset.columns
+        if (c.confirmed_type or c.inferred_type) in {"integer", "float"}
+        and c.semantic_role != "identifier"
+    ]
+    # Prefer revenue/sales/amount if present
+    preferred_num = next(
+        (c.column_name for c in dataset.columns if c.semantic_role == "revenue" and c.column_name in num_cols),
+        num_cols[0] if num_cols else None,
+    )
+    cat_cols = [
+        c.column_name
+        for c in dataset.columns
+        if (c.confirmed_type or c.inferred_type) in {"categorical", "text", "boolean"}
+        and c.semantic_role != "identifier"
+        and 2 <= int((c.profile_json or {}).get("unique_count", 0)) <= 40
+    ]
+
+    trend = None
+    breakdowns: list[dict] = []
+
+    try:
+        if date_cols:
+            dcol = _q(date_cols[0])
+            if preferred_num:
+                ncol = _q(preferred_num)
+                metric_expr = f"ROUND(SUM({ncol}), 2)"
+                metric_label = f"Total {preferred_num}"
+            else:
+                metric_expr = "COUNT(*)"
+                metric_label = "Record count"
+            sql_trend = (
+                f"SELECT STRFTIME({dcol}, '%Y-%m') AS period, {metric_expr} AS value "
+                f"FROM {APPROVED_TABLE_NAME} "
+                f"WHERE {dcol} IS NOT NULL "
+                f"GROUP BY period ORDER BY period"
+            )
+            res = execute_readonly_duckdb_query(version.snapshot_path, sql_trend, column_types)
+            if res["rows"] and len(res["rows"]) >= 2:
+                trend = {
+                    "title": f"{metric_label} by month",
+                    "subtitle": f"Grouped by {date_cols[0]}",
+                    "x_key": "period",
+                    "y_key": "value",
+                    "metric_label": metric_label,
+                    "rows": res["rows"],
+                }
+            else:
+                sql_day = (
+                    f"SELECT CAST({dcol} AS VARCHAR) AS period, {metric_expr} AS value "
+                    f"FROM {APPROVED_TABLE_NAME} "
+                    f"WHERE {dcol} IS NOT NULL "
+                    f"GROUP BY period ORDER BY period LIMIT 60"
+                )
+                res_day = execute_readonly_duckdb_query(version.snapshot_path, sql_day, column_types)
+                if res_day["rows"] and len(res_day["rows"]) >= 2:
+                    trend = {
+                        "title": f"{metric_label} over time",
+                        "subtitle": f"Grouped by {date_cols[0]}",
+                        "x_key": "period",
+                        "y_key": "value",
+                        "metric_label": metric_label,
+                        "rows": res_day["rows"],
+                    }
+
+        for cat_name in cat_cols[:2]:
+            ccol = _q(cat_name)
+            if preferred_num:
+                ncol = _q(preferred_num)
+                metric_expr = f"ROUND(SUM({ncol}), 2)"
+                metric_label = preferred_num
+            else:
+                metric_expr = "COUNT(*)"
+                metric_label = "Records"
+            sql_cat = (
+                f"SELECT COALESCE(CAST({ccol} AS VARCHAR), 'Blank') AS label, {metric_expr} AS value "
+                f"FROM {APPROVED_TABLE_NAME} "
+                f"GROUP BY label ORDER BY value DESC LIMIT 8"
+            )
+            res_cat = execute_readonly_duckdb_query(version.snapshot_path, sql_cat, column_types)
+            if res_cat["rows"]:
+                breakdowns.append(
+                    {
+                        "title": f"{metric_label} by {cat_name}",
+                        "subtitle": "Top 8 groups",
+                        "metric_label": metric_label,
+                        "rows": res_cat["rows"],
+                    }
+                )
+    except Exception:
+        pass
+
+    return {"trend": trend, "breakdowns": breakdowns}

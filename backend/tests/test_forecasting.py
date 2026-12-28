@@ -95,3 +95,68 @@ def test_forecast_row_count_and_formatted_currency_values():
     curr = run_retail_forecast(df, "created_at", "cost", frequency="D", horizon=7)
     assert len(curr["forecast_series_json"]["future"]) == 7
     assert curr["rf_metrics_json"]["data_quality_notes"]["invalid_targets_dropped"] == 0
+
+
+def test_forecast_ai_summary_and_doubt_chat(client: TestClient):
+    import json
+    from app.api.v1.forecasting import _get_forecast_llm_override
+    from app.services.llm.base import LLMGenerationResult, LLMProvider
+
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={"email": "forecast_ai@example.com", "password": "StrongPassword123!", "full_name": "AI User"},
+    )
+    headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+    ws_id = client.get("/api/v1/workspaces", headers=headers).json()[0]["id"]
+    csv_bytes = (SAMPLE_DIR / "retail_sales_sample.csv").read_bytes()
+    ds = client.post(
+        f"/api/v1/workspaces/{ws_id}/datasets/upload",
+        headers=headers,
+        files={"file": ("retail_sales_sample.csv", csv_bytes, "text/csv")},
+    ).json()
+
+    run = client.post(
+        f"/api/v1/datasets/{ds['id']}/forecast",
+        headers=headers,
+        json={"date_column": "order_date", "target_column": "revenue", "frequency": "D", "horizon": 7},
+    ).json()
+
+    class MockForecastLLM(LLMProvider):
+        provider_name = "mock"
+
+        def generate(self, prompt: str, model: str | None = None) -> LLMGenerationResult:
+            if "recommended_actions" in prompt:
+                payload = {
+                    "headline": "Revenue is expected to stay steady next week.",
+                    "summary": "Random Forest outperformed the naïve baseline.",
+                    "recommended_actions": ["Stock top products before the weekend peak."],
+                    "confidence_note": "SHAP shows model contribution, not causation.",
+                }
+            else:
+                payload = {
+                    "answer": "Yes, Random Forest had lower RMSE than the baseline on the test period.",
+                    "suggested_followups": ["Which day is the peak?"],
+                }
+            return LLMGenerationResult(raw_text=json.dumps(payload), provider="mock", model="mock-v1")
+
+    client.app.dependency_overrides[_get_forecast_llm_override] = lambda: MockForecastLLM()
+    try:
+        s_resp = client.post(
+            f"/api/v1/datasets/{ds['id']}/forecast/{run['id']}/ai-summary",
+            headers=headers,
+            json={},
+        )
+        assert s_resp.status_code == 200, s_resp.text
+        assert s_resp.json()["source"] == "llm"
+        assert len(s_resp.json()["recommended_actions"]) >= 1
+
+        a_resp = client.post(
+            f"/api/v1/datasets/{ds['id']}/forecast/{run['id']}/ask",
+            headers=headers,
+            json={"question": "Can I trust this forecast accuracy?", "history": []},
+        )
+        assert a_resp.status_code == 200, a_resp.text
+        assert a_resp.json()["source"] == "llm"
+        assert "rmse" in a_resp.json()["answer"].lower()
+    finally:
+        client.app.dependency_overrides.pop(_get_forecast_llm_override, None)

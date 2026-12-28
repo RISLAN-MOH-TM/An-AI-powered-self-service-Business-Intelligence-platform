@@ -88,6 +88,14 @@ def test_end_to_end_nl_query_duckdb_and_chart(client: TestClient):
     assert kpis.status_code == 200
     assert len(kpis.json()["kpis"]) >= 4
 
+    # Verify Overview BI charts (trend + breakdowns) via DuckDB
+    ov = client.get(f"/api/v1/datasets/{ds['id']}/overview-charts", headers=headers)
+    assert ov.status_code == 200, ov.text
+    ov_body = ov.json()
+    assert ov_body["trend"] is not None
+    assert len(ov_body["trend"]["rows"]) >= 2
+    assert len(ov_body["breakdowns"]) >= 1
+
 
 def test_unsafe_llm_sql_is_blocked_and_logged(client: TestClient):
     headers, ds = _upload_retail(client, "evil_llm@example.com")
