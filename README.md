@@ -26,7 +26,7 @@ A guided web-based self-service BI platform that lets non-technical users upload
 
 ## Quick Start (Local Development)
 
-> For the full step-by-step guide (PostgreSQL, `backend/.env` template, Ollama local models, Groq API setup, and troubleshooting), see **[SETUP_AND_RUN_GUIDE.md](SETUP_AND_RUN_GUIDE.md)**.
+> For the full step-by-step guide (PostgreSQL, `backend/.env` template, Ollama local models, Groq API setup, and troubleshooting), see **[SETUP_AND_RUN_GUIDE.md](docs/SETUP_AND_RUN_GUIDE.md)**.
 
 ### 1. Start PostgreSQL
 ```powershell
