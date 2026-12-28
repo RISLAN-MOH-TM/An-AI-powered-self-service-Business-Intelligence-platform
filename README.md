@@ -2,6 +2,12 @@
 
 Final-year BSc (Hons) Computer Science (Artificial Intelligence & Data Science) project.
 
+> Copyright (c) 2026 RISLAN-MOH-TM. All rights reserved. This repository is
+> the author's original work and is published for viewing only. Copying,
+> reusing, modifying, or redistributing any part of it — including submitting
+> it for academic assessment — is not permitted without the author's written
+> permission. See [LICENSE](LICENSE).
+
 A guided web-based self-service BI platform that lets non-technical users upload structured datasets (`.csv`, `.xlsx`, `.json`), automatically profile and confirm business column meanings, detect data-quality issues, apply reversible cleaning actions on working copies, ask business questions in plain English (LLM → SQLGlot-validated read-only DuckDB query → Plotly chart), run retail sales forecasting (naïve baseline vs. Random Forest with SHAP explanations), and use a built-in DuckDB SQL Explorer for ad-hoc validated SQL on the working dataset.
 
 ## Tech Stack
