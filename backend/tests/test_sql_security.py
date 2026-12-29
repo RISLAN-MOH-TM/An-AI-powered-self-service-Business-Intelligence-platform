@@ -62,3 +62,31 @@ def test_limit_is_enforced_and_capped():
     res_huge_limit = validate_read_only_sql("SELECT category, revenue FROM uploaded_data LIMIT 99999", ALLOWED_COLS, max_rows=50)
     assert res_huge_limit.valid
     assert "LIMIT 50" in res_huge_limit.safe_sql.upper()
+
+
+@pytest.mark.parametrize(
+    "bad_cte_sql",
+    [
+        "WITH c AS (SELECT fake_col FROM uploaded_data) SELECT fake_col FROM c",
+        "WITH c AS (SELECT region, SUM(revenue) AS total_rev FROM uploaded_data GROUP BY region) SELECT c.non_existent FROM c",
+        "WITH c1 AS (SELECT category, revenue FROM uploaded_data), c2 AS (SELECT category, bogus_metric FROM c1) SELECT * FROM c2",
+        "WITH c AS (SELECT u.secret_column FROM uploaded_data u) SELECT * FROM c",
+    ],
+)
+def test_cte_invalid_columns_strictly_blocked(bad_cte_sql: str):
+    res = validate_read_only_sql(bad_cte_sql, ALLOWED_COLS, max_rows=100)
+    assert not res.valid, f"SECURITY FAILURE: invalid CTE column was allowed -> {bad_cte_sql}"
+    assert res.code == "unknown_column"
+
+
+@pytest.mark.parametrize(
+    "valid_cte_sql",
+    [
+        "WITH c1 AS (SELECT region, revenue FROM uploaded_data), c2 AS (SELECT region, SUM(revenue) AS total_rev FROM c1 GROUP BY region) SELECT x.region, x.total_rev FROM c2 x ORDER BY x.total_rev DESC",
+        "WITH c AS (SELECT * FROM uploaded_data) SELECT category, SUM(revenue) AS rev FROM c GROUP BY category",
+        "SELECT u.region, SUM(u.revenue) AS rev FROM uploaded_data u GROUP BY u.region",
+    ],
+)
+def test_valid_nested_cte_and_aliases_pass(valid_cte_sql: str):
+    res = validate_read_only_sql(valid_cte_sql, ALLOWED_COLS, max_rows=100)
+    assert res.valid, f"Expected valid CTE SQL to pass, got rejected: {res.reason}"

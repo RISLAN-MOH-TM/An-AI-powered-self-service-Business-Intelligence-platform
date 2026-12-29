@@ -557,7 +557,7 @@ export default function ForecastingTab({ dataset }) {
           <section className="ledger-panel grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-line">
             <div className="p-5">
               <p className="text-xs text-muted">Persistence baseline</p>
-              <div className="mt-2.5 flex gap-8 tabular-nums">
+              <div className="mt-2.5 flex flex-wrap gap-6 tabular-nums">
                 <div>
                   <p className="text-xs text-muted">MAE</p>
                   <p className="text-xl font-semibold text-ink">
@@ -570,6 +570,22 @@ export default function ForecastingTab({ dataset }) {
                     {run.baseline_metrics_json.rmse}
                   </p>
                 </div>
+                {run.baseline_metrics_json.wape != null && (
+                  <div>
+                    <p className="text-xs text-muted">WAPE</p>
+                    <p className="text-xl font-semibold text-ink">
+                      {run.baseline_metrics_json.wape}%
+                    </p>
+                  </div>
+                )}
+                {run.baseline_metrics_json.mape != null && (
+                  <div>
+                    <p className="text-xs text-muted">MAPE</p>
+                    <p className="text-xl font-semibold text-ink">
+                      {run.baseline_metrics_json.mape}%
+                    </p>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -577,7 +593,7 @@ export default function ForecastingTab({ dataset }) {
               <p className="text-xs text-ledger-700 font-semibold">
                 Random Forest ({run.rf_metrics_json.n_estimators || 200} trees)
               </p>
-              <div className="mt-2.5 flex gap-8 tabular-nums">
+              <div className="mt-2.5 flex flex-wrap gap-6 tabular-nums">
                 <div>
                   <p className="text-xs text-muted">MAE</p>
                   <p className="text-xl font-semibold text-ink">
@@ -590,6 +606,22 @@ export default function ForecastingTab({ dataset }) {
                     {run.rf_metrics_json.rmse}
                   </p>
                 </div>
+                {run.rf_metrics_json.wape != null && (
+                  <div>
+                    <p className="text-xs text-muted">WAPE</p>
+                    <p className="text-xl font-semibold text-ink">
+                      {run.rf_metrics_json.wape}%
+                    </p>
+                  </div>
+                )}
+                {run.rf_metrics_json.mape != null && (
+                  <div>
+                    <p className="text-xs text-muted">MAPE</p>
+                    <p className="text-xl font-semibold text-ink">
+                      {run.rf_metrics_json.mape}%
+                    </p>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -622,7 +654,8 @@ export default function ForecastingTab({ dataset }) {
                 <strong className="text-ink">{run.rf_metrics_json.train_periods}</strong> periods and tested strictly chronologically on the newest{" "}
                 <strong className="text-ink">{run.rf_metrics_json.test_periods}</strong> periods.
                 Dropped {dqNotes.invalid_dates_dropped ?? 0} invalid date(s),{" "}
-                {dqNotes.invalid_targets_dropped ?? 0} invalid value(s), and filled{" "}
+                {dqNotes.invalid_targets_dropped ?? 0} invalid value(s), excluded{" "}
+                {dqNotes.negative_returns_excluded ?? 0} negative/return row(s), and filled{" "}
                 {dqNotes.missing_periods_filled_zero ?? 0} gap period(s) with 0.
               </p>
             </div>
@@ -647,6 +680,18 @@ export default function ForecastingTab({ dataset }) {
               </p>
             </div>
           </section>
+
+          {Array.isArray(run.rf_metrics_json?.assumptions) &&
+            run.rf_metrics_json.assumptions.length > 0 && (
+              <section className="ledger-panel p-4 text-xs text-muted space-y-1.5">
+                <p className="font-semibold text-ink">Forecast assumptions & limitations</p>
+                <ul className="list-disc pl-5 space-y-1">
+                  {run.rf_metrics_json.assumptions.map((item, idx) => (
+                    <li key={idx}>{item}</li>
+                  ))}
+                </ul>
+              </section>
+            )}
 
           <section className="ledger-panel p-5">
             <h3 className="text-sm font-semibold text-ink mb-2">

@@ -362,3 +362,50 @@ def test_duckdb_explorer_catalog_select_and_block(client: TestClient):
     )
     assert blocked.status_code == 200
     assert blocked.json()["execution_status"] == "blocked"
+
+
+def test_chart_recommendation_excludes_identifier_measures():
+    from app.services.visualisation import recommend_chart
+
+    rows = [
+        {"CustomerID": 17850, "revenue": 1200.5},
+        {"CustomerID": 17851, "revenue": 850.0},
+        {"CustomerID": 17852, "revenue": 430.25},
+    ]
+    chart = recommend_chart(
+        ["CustomerID", "revenue"],
+        rows,
+        question="Show revenue by customer",
+        column_roles={"CustomerID": "identifier", "revenue": "revenue"},
+    )
+    assert chart["chart_type"] == "bar"
+    assert chart["x"] == "CustomerID"
+    assert chart["y"] == ["revenue"]
+
+    # Single-row identifier scalar must NOT become a KPI card
+    kpi_check = recommend_chart(
+        ["CustomerID"],
+        [{"CustomerID": 17850}],
+        column_roles={"CustomerID": "identifier"},
+    )
+    assert kpi_check["chart_type"] == "table"
+
+
+def test_provider_specific_fallback_message():
+    from app.services.text_to_sql import suggest_questions_for_dataset
+
+    class OfflineGroq(LLMProvider):
+        provider_name = "groq"
+
+        def generate(self, prompt: str, model: str | None = None) -> LLMGenerationResult:
+            raise RuntimeError("Groq API request timed out after 60s.")
+
+    res = suggest_questions_for_dataset(
+        columns=[{"column_name": "region", "inferred_type": "categorical", "semantic_role": "region"}],
+        dataset_name="Sales",
+        provider_name="groq",
+        provider_instance=OfflineGroq(),
+    )
+    assert res["source"] == "schema_fallback"
+    assert "groq" in res["note"].lower()
+    assert "ollama" not in res["note"].lower()

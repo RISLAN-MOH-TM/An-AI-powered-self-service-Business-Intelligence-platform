@@ -7,6 +7,7 @@ import {
   ChevronRight,
   FileSpreadsheet,
   LayoutDashboard,
+  LayoutGrid,
   ShieldCheck,
   Sparkles,
   Table2,
@@ -14,6 +15,7 @@ import {
 } from "lucide-react";
 import { apiRequest } from "../api/client.js";
 import DashboardOverviewTab from "../features/dashboard/DashboardOverviewTab.jsx";
+import CustomDashboardTab from "../features/dashboard/CustomDashboardTab.jsx";
 import SchemaProfileTab from "../features/datasets/SchemaProfileTab.jsx";
 import QualityCleaningTab from "../features/data-quality/QualityCleaningTab.jsx";
 import AiQueryTab from "../features/ai-query/AiQueryTab.jsx";
@@ -43,6 +45,12 @@ const STUDIO_NAV = [
     label: "Ask questions",
     hint: "AI natural-language SQL",
     icon: Sparkles,
+  },
+  {
+    id: "custom_dashboard",
+    label: "My dashboard",
+    hint: "Pinned charts & layout",
+    icon: LayoutGrid,
   },
   {
     id: "forecast",
@@ -264,7 +272,12 @@ export default function DatasetDetailPage() {
           {tab === "quality" && (
             <QualityCleaningTab dataset={dataset} onDatasetUpdated={setDataset} />
           )}
-          {tab === "query" && <AiQueryTab dataset={dataset} />}
+          {tab === "query" && (
+            <AiQueryTab dataset={dataset} onNavigateTab={setTab} />
+          )}
+          {tab === "custom_dashboard" && (
+            <CustomDashboardTab dataset={dataset} onNavigateTab={setTab} />
+          )}
           {tab === "forecast" && <ForecastingTab dataset={dataset} />}
         </div>
       </div>

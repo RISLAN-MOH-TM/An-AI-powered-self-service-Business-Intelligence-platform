@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.v1 import admin, auth, datasets, forecasting, health, quality, queries, workspaces
+from app.api.v1 import admin, auth, dashboards, datasets, forecasting, health, quality, queries, workspaces
 from app.core.config import get_settings
 from app.core.database import init_db
 
@@ -38,6 +38,7 @@ def create_app() -> FastAPI:
     application.include_router(datasets.router, prefix=prefix)
     application.include_router(quality.router, prefix=prefix)
     application.include_router(queries.router, prefix=prefix)
+    application.include_router(dashboards.router, prefix=prefix)
     application.include_router(forecasting.router, prefix=prefix)
     return application
 

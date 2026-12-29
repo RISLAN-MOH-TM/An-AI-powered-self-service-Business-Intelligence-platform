@@ -1,4 +1,5 @@
 from app.models.audit import AuditLog
+from app.models.dashboard import DashboardWidget
 from app.models.dataset import (
     CleaningAction,
     Dataset,
@@ -21,6 +22,7 @@ __all__ = [
     "QualityIssue",
     "CleaningAction",
     "QueryHistory",
+    "DashboardWidget",
     "ForecastRun",
     "AuditLog",
 ]

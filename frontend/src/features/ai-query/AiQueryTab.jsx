@@ -4,6 +4,7 @@ import {
   ChevronUp,
   Download,
   History,
+  Pin,
   RefreshCw,
   ShieldCheck,
   ShieldX,
@@ -55,7 +56,7 @@ function computeResultStats(rows, columns) {
   return null;
 }
 
-export default function AiQueryTab({ dataset }) {
+export default function AiQueryTab({ dataset, onNavigateTab }) {
   const [question, setQuestion] = useState("");
   const [provider, setProvider] = useState("");
   const [llmStatus, setLlmStatus] = useState(null);
@@ -71,6 +72,41 @@ export default function AiQueryTab({ dataset }) {
   const [suggestions, setSuggestions] = useState([]);
   const [suggestMeta, setSuggestMeta] = useState({ source: "", note: "" });
   const [suggestLoading, setSuggestLoading] = useState(false);
+  const [pinnedQueryIds, setPinnedQueryIds] = useState([]);
+  const [pinningId, setPinningId] = useState(null);
+
+  async function loadPinnedIds() {
+    try {
+      const widgets = await apiRequest(`/datasets/${dataset.id}/dashboard/widgets`);
+      setPinnedQueryIds((widgets || []).map((w) => w.query_id));
+    } catch {
+      setPinnedQueryIds([]);
+    }
+  }
+
+  async function handlePinToDashboard(res) {
+    if (!res?.query_id || pinningId) return;
+    setPinningId(res.query_id);
+    setError("");
+    try {
+      await apiRequest(`/datasets/${dataset.id}/dashboard/widgets`, {
+        method: "POST",
+        body: {
+          query_id: res.query_id,
+          title: res.question || "Pinned chart",
+          chart_type: chartOverride || null,
+          col_span: 6,
+        },
+      });
+      setPinnedQueryIds((prev) =>
+        prev.includes(res.query_id) ? prev : [...prev, res.query_id]
+      );
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setPinningId(null);
+    }
+  }
 
   async function loadSuggestions(selectedProvider = "") {
     setSuggestLoading(true);
@@ -133,6 +169,7 @@ export default function AiQueryTab({ dataset }) {
     let active = true;
     setResult(null);
     setChartOverride(null);
+    loadPinnedIds();
     loadSideData().then(({ activeProv, hist }) => {
       if (!active) return;
       loadSuggestions(activeProv);
@@ -505,20 +542,43 @@ export default function AiQueryTab({ dataset }) {
                     })}
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() =>
-                      exportRowsToCsv(
-                        result.columns,
-                        result.rows,
-                        `${dataset.name.replace(/\s+/g, "_")}_result.csv`
-                      )
-                    }
-                    className="inline-flex items-center gap-1.5 rounded-md border border-line-strong bg-surface hover:bg-surface-muted px-3 py-1.5 text-xs font-medium text-ink transition-colors"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    Export CSV
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {pinnedQueryIds.includes(result.query_id) ? (
+                      <button
+                        type="button"
+                        onClick={() => onNavigateTab?.("custom_dashboard")}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-shield-200 bg-shield-50 px-3 py-1.5 text-xs font-medium text-shield-400 transition-colors"
+                      >
+                        <Pin className="w-3.5 h-3.5" />
+                        Pinned • View dashboard
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={pinningId === result.query_id}
+                        onClick={() => handlePinToDashboard(result)}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-ledger-200 bg-ledger-50 hover:bg-ledger-100 disabled:opacity-60 px-3 py-1.5 text-xs font-semibold text-ledger-700 transition-colors"
+                      >
+                        <Pin className="w-3.5 h-3.5" />
+                        {pinningId === result.query_id ? "Pinning..." : "Pin to dashboard"}
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        exportRowsToCsv(
+                          result.columns,
+                          result.rows,
+                          `${dataset.name.replace(/\s+/g, "_")}_result.csv`
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-md border border-line-strong bg-surface hover:bg-surface-muted px-3 py-1.5 text-xs font-medium text-ink transition-colors"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Export CSV
+                    </button>
+                  </div>
                 </div>
 
                 {result.chart?.chart_type === "kpi" && !chartOverride ? (

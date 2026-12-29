@@ -321,7 +321,8 @@ def ask_natural_language_query(
         )
 
     elapsed = int(round((time.perf_counter() - start_all) * 1000))
-    chart = recommend_chart(exec_res["columns"], exec_res["rows"], payload.question)
+    column_roles = {c.column_name: c.semantic_role for c in dataset.columns}
+    chart = recommend_chart(exec_res["columns"], exec_res["rows"], payload.question, column_roles=column_roles)
 
     record = QueryHistory(
         workspace_id=dataset.workspace_id,
@@ -451,7 +452,8 @@ def get_saved_query_result(
             error_message="Saved SQL could not be re-executed on the current dataset version.",
         )
 
-    chart = recommend_chart(exec_res["columns"], exec_res["rows"], record.question)
+    column_roles = {c.column_name: c.semantic_role for c in dataset.columns}
+    chart = recommend_chart(exec_res["columns"], exec_res["rows"], record.question, column_roles=column_roles)
     return QueryResultOut(
         query_id=record.id,
         question=record.question,
@@ -623,7 +625,7 @@ def run_duckdb_explorer_sql(
             extra_tables=extra_tables or None,
         )
     except Exception as exc:
-        err_msg = "Query timed out." if isinstance(exc, TimeoutError) else str(exc)
+        err_msg = "Query timed out." if isinstance(exc, TimeoutError) else "Query execution failed on dataset."
         return {
             "validation_status": "approved",
             "execution_status": "failed",
