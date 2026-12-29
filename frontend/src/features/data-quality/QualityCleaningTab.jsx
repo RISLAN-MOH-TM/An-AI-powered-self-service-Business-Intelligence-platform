@@ -4,6 +4,7 @@ import { apiRequest } from "../../api/client.js";
 
 const SEV_STYLE = {
   high: "bg-risk-50 text-risk-700 border-risk-200",
+  warning: "bg-signal-50 text-signal-700 border-signal-200",
   medium: "bg-signal-50 text-signal-700 border-signal-200",
   low: "bg-ledger-50 text-ledger-700 border-ledger-200",
   info: "bg-surface-muted text-muted border-line",
@@ -14,6 +15,7 @@ export default function QualityCleaningTab({ dataset, onDatasetUpdated }) {
   const [actions, setActions] = useState([]);
   const [preview, setPreview] = useState(null);
   const [pendingAction, setPendingAction] = useState(null);
+  const [applying, setApplying] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -69,7 +71,8 @@ export default function QualityCleaningTab({ dataset, onDatasetUpdated }) {
   }
 
   async function handleApply() {
-    if (!pendingAction) return;
+    if (!pendingAction || applying) return;
+    setApplying(true);
     setError("");
     try {
       const res = await apiRequest(`/datasets/${dataset.id}/cleaning-apply`, {
@@ -85,6 +88,8 @@ export default function QualityCleaningTab({ dataset, onDatasetUpdated }) {
       await loadActions();
     } catch (err) {
       setError(err.message);
+    } finally {
+      setApplying(false);
     }
   }
 
@@ -197,9 +202,10 @@ export default function QualityCleaningTab({ dataset, onDatasetUpdated }) {
               </button>
               <button
                 onClick={handleApply}
-                className="rounded-md bg-ledger-600 hover:bg-ledger-500 px-4 py-2 text-sm font-medium text-white"
+                disabled={applying}
+                className="rounded-md bg-ledger-600 hover:bg-ledger-500 disabled:opacity-60 px-4 py-2 text-sm font-medium text-white"
               >
-                Apply to new copy
+                {applying ? "Applying..." : "Apply to new copy"}
               </button>
             </div>
           </div>
@@ -250,6 +256,11 @@ export default function QualityCleaningTab({ dataset, onDatasetUpdated }) {
                       >
                         {issue.severity}
                       </span>
+                      {issue.details_json?.possible_returns && (
+                        <span className="text-[11px] font-medium px-2 py-0.5 rounded border bg-signal-50 text-signal-700 border-signal-200">
+                          Possible returns
+                        </span>
+                      )}
                       <span className="text-sm font-semibold text-ink capitalize">
                         {issue.issue_type.replace(/_/g, " ")}
                       </span>

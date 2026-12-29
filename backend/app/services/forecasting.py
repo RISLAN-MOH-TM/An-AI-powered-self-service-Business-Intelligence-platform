@@ -198,9 +198,12 @@ def run_retail_forecast(
         )
 
     pandas_freq = _FREQ_MAP.get(frequency, "D")
-    aggregated = work.set_index("_dt")["_y"].resample(pandas_freq).sum()
+    resampler = work.set_index("_dt")["_y"].resample(pandas_freq)
+    period_counts = resampler.count()
+    aggregated = resampler.sum()
     full_range = pd.date_range(aggregated.index.min(), aggregated.index.max(), freq=pandas_freq)
-    missing_periods = int(len(full_range) - aggregated.notna().sum())
+    # Count truly empty bins BEFORE zero-filling (sum() produces 0.0, not NaN, for empty periods)
+    missing_periods = int((period_counts.reindex(full_range, fill_value=0) == 0).sum())
     series = aggregated.reindex(full_range, fill_value=0.0).sort_index()
 
     min_req = _MIN_PERIODS.get(frequency, 30)
@@ -229,6 +232,11 @@ def run_retail_forecast(
 
     baseline_mae = float(mean_absolute_error(y_test_arr, baseline_preds))
     baseline_rmse = float(root_mean_squared_error(y_test_arr, baseline_preds))
+    abs_actual_sum = float(np.sum(np.abs(y_test_arr)))
+    has_zero_actuals = bool(np.any(y_test_arr == 0))
+
+    baseline_wape = round(float(np.sum(np.abs(y_test_arr - baseline_preds)) / abs_actual_sum * 100), 2) if abs_actual_sum > 0 else None
+    baseline_mape = round(float(np.mean(np.abs((y_test_arr - baseline_preds) / y_test_arr)) * 100), 2) if not has_zero_actuals else None
 
     # Main model: Random Forest Regressor
     rf = RandomForestRegressor(
@@ -240,6 +248,8 @@ def run_retail_forecast(
     rf_preds = rf.predict(X_test)
     rf_mae = float(mean_absolute_error(y_test_arr, rf_preds))
     rf_rmse = float(root_mean_squared_error(y_test_arr, rf_preds))
+    rf_wape = round(float(np.sum(np.abs(y_test_arr - rf_preds)) / abs_actual_sum * 100), 2) if abs_actual_sum > 0 else None
+    rf_mape = round(float(np.mean(np.abs((y_test_arr - rf_preds) / y_test_arr)) * 100), 2) if not has_zero_actuals else None
 
     if rf_rmse < baseline_rmse:
         improvement_pct = round(((baseline_rmse - rf_rmse) / max(baseline_rmse, 1e-9)) * 100, 1)
@@ -262,13 +272,14 @@ def run_retail_forecast(
     last_date = pd.Timestamp(series.index[-1])
     next_trend = len(series)
     future_points: list[dict[str, Any]] = []
-    offset_map = {"D": pd.Timedelta(days=1), "W": pd.Timedelta(weeks=1)}
 
     for step in range(1, horizon + 1):
         if frequency == "M":
             next_date = last_date + pd.offsets.MonthEnd(step)
+        elif frequency == "W":
+            next_date = last_date + pd.DateOffset(weeks=step)
         else:
-            next_date = last_date + offset_map[frequency] * step
+            next_date = last_date + pd.DateOffset(days=step)
         feat_row = _future_feature_row(history, next_date, next_trend, feature_cols, frequency)
         pred_val = float(rf_full.predict(pd.DataFrame([feat_row])[feature_cols])[0])
         pred_val = max(0.0, pred_val)
@@ -281,11 +292,22 @@ def run_retail_forecast(
             }
         )
 
+    assumptions = [
+        f"Chronological train/test split ({int(len(y_train))} train, {int(len(y_test))} test periods) with no random shuffling.",
+        "All lag and rolling-window features use strictly past observations to prevent data leakage.",
+        "Negative values excluded before aggregation (possible returns/refunds)." if exclude_negative else "Negative values retained (net sales including returns/refunds).",
+        f"Detected {missing_periods} missing historical period(s) filled with 0 before modelling.",
+        "MAPE is omitted when test actuals contain zero values; WAPE is reported as a zero-safe alternative." if has_zero_actuals else "Both WAPE and MAPE are computed on non-zero test actuals.",
+        "Forecasts are statistical estimates based on historical patterns, not guaranteed outcomes.",
+    ]
+
     return {
         "baseline_metrics_json": {
             "model": "Naïve Persistence (lag_1)",
             "mae": round(baseline_mae, 4),
             "rmse": round(baseline_rmse, 4),
+            "wape": baseline_wape,
+            "mape": baseline_mape,
             "test_periods": int(len(y_test)),
         },
         "rf_metrics_json": {
@@ -293,9 +315,12 @@ def run_retail_forecast(
             "n_estimators": 200,
             "mae": round(rf_mae, 4),
             "rmse": round(rf_rmse, 4),
+            "wape": rf_wape,
+            "mape": rf_mape,
             "train_periods": int(len(y_train)),
             "test_periods": int(len(y_test)),
             "comparison": comparison,
+            "assumptions": assumptions,
             "data_quality_notes": {
                 "invalid_dates_dropped": invalid_dates,
                 "invalid_targets_dropped": invalid_targets,

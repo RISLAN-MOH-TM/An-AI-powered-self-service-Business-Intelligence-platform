@@ -145,3 +145,34 @@ def test_dataset_ownership_isolated(client: TestClient):
     assert client.get(f"/api/v1/datasets/{ds_id}", headers=bob_headers).status_code == 404
     assert client.get(f"/api/v1/datasets/{ds_id}/preview", headers=bob_headers).status_code == 404
     assert client.delete(f"/api/v1/datasets/{ds_id}", headers=bob_headers).status_code == 404
+
+
+def test_ambiguous_retail_column_role_detection():
+    import pandas as pd
+    from app.services.profiling import suggest_semantic_role
+
+    df = pd.DataFrame(
+        {
+            "InvoiceNo": ["536365", "536366", "536367", "536368", "536369", "536370"],
+            "StockCode": ["85123A", "71053", "84406B", "84029G", "84029E", "22752"],
+            "StockQty": [10, 20, 30, 40, 50, 60],
+            "StockQuantity": [5, 10, 15, 20, 25, 30],
+            "Quantity": [6, 8, 2, 1, 3, 4],
+            "UnitPrice": [2.55, 3.39, 2.75, 1.85, 4.95, 1.25],
+            "CustomerID": [17850, 17851, 17852, 17853, 17854, 17855],
+            "ProductID": ["P1", "P2", "P3", "P4", "P5", "P6"],
+            "UnitCost": [1.10, 1.50, 1.20, 0.90, 2.10, 0.50],
+            "GrossProfit": [12.0, 15.0, 8.0, 3.0, 11.0, 6.0],
+        }
+    )
+
+    assert suggest_semantic_role("InvoiceNo", "text", df["InvoiceNo"])[0] == "identifier"
+    assert suggest_semantic_role("StockCode", "text", df["StockCode"])[0] == "identifier"
+    assert suggest_semantic_role("StockQty", "integer", df["StockQty"])[0] == "stock_quantity"
+    assert suggest_semantic_role("StockQuantity", "integer", df["StockQuantity"])[0] == "stock_quantity"
+    assert suggest_semantic_role("Quantity", "integer", df["Quantity"])[0] == "quantity"
+    assert suggest_semantic_role("UnitPrice", "float", df["UnitPrice"])[0] == "unit_price"
+    assert suggest_semantic_role("CustomerID", "integer", df["CustomerID"])[0] == "identifier"
+    assert suggest_semantic_role("ProductID", "text", df["ProductID"])[0] == "identifier"
+    assert suggest_semantic_role("UnitCost", "float", df["UnitCost"])[0] == "cost"
+    assert suggest_semantic_role("GrossProfit", "float", df["GrossProfit"])[0] == "profit"

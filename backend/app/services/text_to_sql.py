@@ -262,10 +262,25 @@ Active sheet schema:
     except Exception:
         pass
 
+    active_provider = (provider_name or "").strip().lower()
+    if not active_provider:
+        try:
+            from app.core.config import get_settings
+
+            active_provider = (get_settings().LLM_PROVIDER or "").strip().lower()
+        except Exception:
+            active_provider = ""
+    if active_provider == "ollama":
+        hint = "ensure Ollama is running locally"
+    elif active_provider:
+        hint = f"verify {active_provider.title()} API availability and configuration"
+    else:
+        hint = "verify your configured AI provider"
+
     return {
         "questions": _schema_fallback_questions(columns, limit=limit),
         "source": "schema_fallback",
-        "provider": provider_name or "",
+        "provider": active_provider,
         "model": model_name or "",
-        "note": "Built from your dataset's real columns (start Ollama or configure an API key for AI-written ideas).",
+        "note": f"Built from your dataset's real columns ({hint} for AI-written ideas).",
     }

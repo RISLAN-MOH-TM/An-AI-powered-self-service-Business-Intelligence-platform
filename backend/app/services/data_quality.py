@@ -4,7 +4,10 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-NON_NEGATIVE_ROLES = {"quantity", "stock_quantity", "unit_price", "revenue"}
+# Strictly invalid when negative vs. roles where negative values can be legitimate returns/refunds
+STRICT_NON_NEGATIVE_ROLES = {"stock_quantity", "unit_price", "cost"}
+RETURN_CAPABLE_ROLES = {"quantity", "revenue"}
+NON_NEGATIVE_ROLES = STRICT_NON_NEGATIVE_ROLES | RETURN_CAPABLE_ROLES
 SCORE_FORMULA = (
     "max(0, 100 - min(60, missing_pct * 1.5) - min(20, duplicate_pct * 2.0) "
     "- min(20, invalid_pct * 2.5) - min(10, format_pct * 1.0))  [heuristic indicator]"
@@ -91,11 +94,16 @@ def _run_expectation_contract(
         if role in NON_NEGATIVE_ROLES:
             nums = pd.to_numeric(series[~_is_missing_series(series)], errors="coerce")
             neg_count = int((nums.dropna() < 0).sum())
+            rule_text = (
+                f"{role} should be non-negative (>= 0); negative values may indicate retail returns/refunds"
+                if role in RETURN_CAPABLE_ROLES
+                else f"{role} should be non-negative (>= 0)"
+            )
             results.append(
                 {
                     "expectation": "expect_column_values_to_be_between",
                     "column": col,
-                    "rule": f"{role} should be non-negative (>= 0)",
+                    "rule": rule_text,
                     "success": neg_count == 0,
                     "unexpected_count": neg_count,
                     "engine": engine,
@@ -169,7 +177,14 @@ def assess_dataframe_quality(
         missing_count = int(missing_mask.sum())
         if missing_count > 0:
             total_missing += missing_count
-            if expected_type in {"integer", "float"}:
+            if role == "identifier":
+                suggestion = {
+                    "action_type": "review_only",
+                    "column_name": col,
+                    "label": f"Review missing identifier values in '{col}' (do not impute numeric IDs)",
+                    "reversible": True,
+                }
+            elif expected_type in {"integer", "float"}:
                 suggestion = {
                     "action_type": "fill_missing_median",
                     "column_name": col,
@@ -229,37 +244,51 @@ def assess_dataframe_quality(
                     }
                 )
 
-            # 4. Invalid domain/range values (negative numbers on non-negative business roles)
+            # 4. Negative values: distinguish likely retail returns/refunds from hard domain errors
             valid_nums = parsed_num.dropna()
             if role in NON_NEGATIVE_ROLES and not valid_nums.empty:
                 neg_count = int((valid_nums < 0).sum())
                 if neg_count > 0:
-                    total_invalid += neg_count
                     neg_examples = [float(v) for v in valid_nums[valid_nums < 0].head(5)]
+                    is_return_candidate = role in RETURN_CAPABLE_ROLES
+                    if not is_return_candidate:
+                        total_invalid += neg_count
                     issues.append(
                         {
                             "column_name": col,
                             "issue_type": "invalid_value",
-                            "severity": "high",
+                            "severity": "warning" if is_return_candidate else "high",
                             "affected_count": neg_count,
                             "details_json": {
-                                "explanation": f"{neg_count} negative value(s) found in '{col}' (role: {role}).",
+                                "explanation": (
+                                    f"{neg_count} negative value(s) found in '{col}' (role: {role}). "
+                                    "In retail/sales data, negative quantities or revenues often represent "
+                                    "legitimate returns, cancellations, or credit notes — review before removing."
+                                    if is_return_candidate
+                                    else f"{neg_count} negative value(s) found in '{col}' (role: {role})."
+                                ),
                                 "examples": neg_examples,
+                                "possible_returns": is_return_candidate,
+                                "requires_review": is_return_candidate,
                             },
                             "suggestion_json": {
                                 "action_type": "filter_negative_values",
                                 "column_name": col,
                                 "params": {"mode": "null"},
-                                "label": f"Replace negative values in '{col}' with blank (or choose drop mode)",
+                                "label": (
+                                    f"Review first: optionally replace negative '{col}' values with blank"
+                                    if is_return_candidate
+                                    else f"Replace negative values in '{col}' with blank (or choose drop mode)"
+                                ),
                                 "reversible": True,
                             },
                         }
                     )
 
-            # 5. Potential outliers (IQR method) — flagged for human review, NOT automatically wrong
-            # For non-negative business roles, exclude invalid negative entries so they aren't double-counted as outliers.
+            # 5. Potential outliers (IQR method) — skip identifiers; flagged for human review
+            # For non-negative business roles, exclude negative entries so they aren't double-counted.
             outlier_pool = valid_nums[valid_nums >= 0] if role in NON_NEGATIVE_ROLES else valid_nums
-            if len(outlier_pool) >= 8:
+            if role != "identifier" and len(outlier_pool) >= 8:
                 q1 = float(np.percentile(outlier_pool, 25))
                 q3 = float(np.percentile(outlier_pool, 75))
                 iqr = q3 - q1

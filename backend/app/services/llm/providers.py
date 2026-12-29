@@ -23,10 +23,17 @@ class OllamaProvider(LLMProvider):
             "format": "json",
             "options": {"temperature": 0.0},
         }
-        with httpx.Client(timeout=90.0) as client:
-            resp = client.post(url, json=payload)
-            resp.raise_for_status()
-            data = resp.json()
+        try:
+            with httpx.Client(timeout=90.0) as client:
+                resp = client.post(url, json=payload)
+                resp.raise_for_status()
+                data = resp.json()
+        except httpx.TimeoutException as exc:
+            raise RuntimeError(f"Ollama request timed out after 90s ({self.base_url}).") from exc
+        except httpx.ConnectError as exc:
+            raise RuntimeError(f"Could not connect to Ollama at {self.base_url}. Ensure Ollama is running.") from exc
+        except httpx.HTTPStatusError as exc:
+            raise RuntimeError(f"Ollama returned HTTP {exc.response.status_code}.") from exc
         return LLMGenerationResult(
             raw_text=data.get("response", ""),
             provider=self.provider_name,
@@ -63,10 +70,24 @@ class OpenAICompatibleProvider(LLMProvider):
                 {"role": "user", "content": prompt},
             ],
         }
-        with httpx.Client(timeout=60.0) as client:
-            resp = client.post(self.api_url, headers=headers, json=payload)
-            resp.raise_for_status()
-            data = resp.json()
+        try:
+            with httpx.Client(timeout=60.0) as client:
+                resp = client.post(self.api_url, headers=headers, json=payload)
+                resp.raise_for_status()
+                data = resp.json()
+        except httpx.TimeoutException as exc:
+            raise RuntimeError(f"{self.provider_name.title()} API request timed out after 60s.") from exc
+        except httpx.ConnectError as exc:
+            raise RuntimeError(f"Could not reach {self.provider_name.title()} API. Check network connectivity.") from exc
+        except httpx.HTTPStatusError as exc:
+            code = exc.response.status_code
+            if code in (401, 403):
+                raise RuntimeError(
+                    f"{self.provider_name.title()} authentication failed (HTTP {code}). Check the configured API key."
+                ) from exc
+            if code == 429:
+                raise RuntimeError(f"{self.provider_name.title()} rate limit reached (HTTP 429). Retry shortly.") from exc
+            raise RuntimeError(f"{self.provider_name.title()} API returned HTTP {code}.") from exc
         text = data["choices"][0]["message"]["content"]
         tokens = (data.get("usage") or {}).get("total_tokens")
         return LLMGenerationResult(
@@ -99,10 +120,20 @@ class GeminiProvider(LLMProvider):
                 "responseMimeType": "application/json",
             },
         }
-        with httpx.Client(timeout=60.0) as client:
-            resp = client.post(url, params={"key": self.api_key}, json=payload)
-            resp.raise_for_status()
-            data = resp.json()
+        try:
+            with httpx.Client(timeout=60.0) as client:
+                resp = client.post(url, params={"key": self.api_key}, json=payload)
+                resp.raise_for_status()
+                data = resp.json()
+        except httpx.TimeoutException as exc:
+            raise RuntimeError("Gemini API request timed out after 60s.") from exc
+        except httpx.ConnectError as exc:
+            raise RuntimeError("Could not reach Gemini API. Check network connectivity.") from exc
+        except httpx.HTTPStatusError as exc:
+            code = exc.response.status_code
+            if code in (401, 403):
+                raise RuntimeError("Gemini authentication failed. Check GEMINI_API_KEY configuration.") from exc
+            raise RuntimeError(f"Gemini API returned HTTP {code}.") from exc
         candidates = data.get("candidates") or []
         parts = ((candidates[0].get("content") or {}).get("parts") or []) if candidates else []
         text = parts[0].get("text", "") if parts else ""

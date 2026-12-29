@@ -116,3 +116,36 @@ def test_cleaning_preview_apply_undo_preserves_original(client: TestClient):
     restored = client.get(f"/api/v1/datasets/{ds['id']}", headers=headers).json()
     assert restored["row_count"] == initial_rows
     assert restored["original_sha256"] == original_sha
+
+
+def test_returns_aware_quality_and_identifier_exclusion():
+    import pandas as pd
+    from app.services.data_quality import assess_dataframe_quality
+
+    df = pd.DataFrame(
+        {
+            "CustomerID": [10001, 10002, 10003, 10004, 10005, 10006, 10007, 10008, 10009, 99999],
+            "Quantity": [5, 6, 4, 3, -2, 7, 5, 4, 6, 5],
+            "UnitPrice": [10.0, 12.0, -5.0, 9.5, 11.0, 10.5, 8.5, 9.0, 10.0, 11.5],
+        }
+    )
+    meta = {
+        "CustomerID": {"semantic_role": "identifier", "expected_type": "integer"},
+        "Quantity": {"semantic_role": "quantity", "expected_type": "integer"},
+        "UnitPrice": {"semantic_role": "unit_price", "expected_type": "float"},
+    }
+    report = assess_dataframe_quality(df, meta)
+
+    # CustomerID must NOT trigger IQR outlier detection
+    outlier_cols = {i["column_name"] for i in report["issues"] if i["issue_type"] == "potential_outlier"}
+    assert "CustomerID" not in outlier_cols
+
+    qty_neg = [i for i in report["issues"] if i["column_name"] == "Quantity" and i["issue_type"] == "invalid_value"]
+    price_neg = [i for i in report["issues"] if i["column_name"] == "UnitPrice" and i["issue_type"] == "invalid_value"]
+    assert len(qty_neg) == 1
+    assert qty_neg[0]["severity"] == "warning"
+    assert qty_neg[0]["details_json"]["possible_returns"] is True
+
+    assert len(price_neg) == 1
+    assert price_neg[0]["severity"] == "high"
+    assert price_neg[0]["details_json"]["possible_returns"] is False

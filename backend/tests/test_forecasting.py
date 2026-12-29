@@ -160,3 +160,27 @@ def test_forecast_ai_summary_and_doubt_chat(client: TestClient):
         assert "rmse" in a_resp.json()["answer"].lower()
     finally:
         client.app.dependency_overrides.pop(_get_forecast_llm_override, None)
+
+
+def test_forecast_detects_missing_periods_and_monthly_future_dates():
+    from app.services.forecasting import run_retail_forecast
+
+    # Create 14 monthly points but drop 2 interior months (2024-05, 2024-08)
+    months = pd.date_range("2024-01-31", periods=14, freq="ME")
+    kept_months = [m for m in months if m.strftime("%Y-%m") not in {"2024-05", "2024-08"}]
+    df = pd.DataFrame(
+        {
+            "order_date": [m.strftime("%Y-%m-%d") for m in kept_months],
+            "revenue": [1000.0 + i * 50.0 for i in range(len(kept_months))],
+        }
+    )
+    res = run_retail_forecast(df, "order_date", "revenue", frequency="M", horizon=3)
+    notes = res["rf_metrics_json"]["data_quality_notes"]
+    assert notes["missing_periods_filled_zero"] == 2
+    assert "wape" in res["rf_metrics_json"]
+    assert "wape" in res["baseline_metrics_json"]
+    assert len(res["rf_metrics_json"]["assumptions"]) >= 4
+
+    # Future monthly dates must start at the month AFTER the last historical month (2025-02-28)
+    future_dates = [p["date"] for p in res["forecast_series_json"]["future"]]
+    assert future_dates == ["2025-03-31", "2025-04-30", "2025-05-31"]

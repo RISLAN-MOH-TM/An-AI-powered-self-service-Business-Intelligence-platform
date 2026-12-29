@@ -226,10 +226,10 @@ def resolve_storage_path(stored_path: str | Path) -> Path:
     marker = "/uploads/"
     if marker in normalised:
         rel = normalised.split(marker, 1)[1].lstrip("/")
-        candidate = get_settings().upload_path / rel
-        if candidate.exists():
+        upload_root = get_settings().upload_path.resolve()
+        candidate = (upload_root / rel).resolve()
+        if candidate.is_relative_to(upload_root):
             return candidate
-        return candidate
 
     return direct
 

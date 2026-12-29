@@ -251,17 +251,29 @@ User doubt / question:
     except Exception:
         pass
 
+    active_provider = (provider_name or "").strip().lower()
+    if not active_provider:
+        try:
+            from app.core.config import get_settings
+
+            active_provider = (get_settings().LLM_PROVIDER or "").strip().lower()
+        except Exception:
+            active_provider = ""
+    if active_provider == "ollama":
+        provider_hint = "Ensure Ollama is running for live conversational replies."
+    elif active_provider:
+        provider_hint = f"Check {active_provider.title()} API availability and configuration for live conversational replies."
+    else:
+        provider_hint = "Verify your configured AI provider for live conversational replies."
+
     fb = _fallback_summary(digest)
     return {
-        "answer": (
-            f"Based on the saved forecast numbers: {fb['summary']} "
-            f"{fb['confidence_note']} (Start Ollama or verify your API key for live conversational replies.)"
-        ),
+        "answer": f"Based on the saved forecast numbers: {fb['summary']} {fb['confidence_note']} ({provider_hint})",
         "suggested_followups": [
             "What should I do on the peak forecasted date?",
             "Can I trust this forecast accuracy?",
         ],
         "source": "deterministic_fallback",
-        "provider": provider_name or "",
+        "provider": active_provider,
         "model": model_name or "",
     }
