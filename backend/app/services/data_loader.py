@@ -9,7 +9,7 @@ from fastapi import HTTPException, UploadFile, status
 
 from app.core.config import get_settings
 
-ALLOWED_EXTENSIONS = {".csv": "csv", ".xlsx": "xlsx", ".json": "json"}
+ALLOWED_EXTENSIONS = {".csv": "csv", ".xlsx": "xlsx", ".json": "json", ".txt": "txt", ".tsv": "tsv"}
 MAX_ROWS_GUARD = 1_000_000
 MAX_COLS_GUARD = 200
 
@@ -73,6 +73,52 @@ def load_all_excel_sheets(file_path: Path) -> dict[str, pd.DataFrame]:
     return loaded
 
 
+def _read_delimited_text(file_path: Path) -> pd.DataFrame:
+    """Load structured .txt/.tsv files by auto-detecting delimiter and optional header row."""
+    import csv
+    import re
+
+    encoding = "utf-8-sig"
+    try:
+        sample = file_path.read_text(encoding=encoding)[:8192]
+    except UnicodeDecodeError:
+        encoding = "latin-1"
+        sample = file_path.read_text(encoding=encoding)[:8192]
+
+    if not sample.strip():
+        raise pd.errors.EmptyDataError("Uploaded text file is empty.")
+
+    first_line = next((ln for ln in sample.splitlines() if ln.strip()), "")
+    # Prefer delimiter detection via csv.Sniffer, with simple frequency fallback
+    sep = "\t"
+    try:
+        dialect = csv.Sniffer().sniff(sample, delimiters="\t,;|")
+        sep = dialect.delimiter
+    except csv.Error:
+        counts = {d: first_line.count(d) for d in ("\t", ",", ";", "|")}
+        best = max(counts, key=counts.get)
+        if counts[best] > 0:
+            sep = best
+
+    first_row = next(csv.reader([first_line], delimiter=sep), [])
+    # Detect headerless raw data (e.g. contains numbers, emails, dates, or currency tokens)
+    data_token_re = re.compile(
+        r"^\s*([-+]?\d+([.,]\d+)?|.*@.*\..*|\d{1,4}[/-]\d{1,2}[/-]\d{1,4}|(rs\.?|usd|eur|gbp|lkr|\$|£|€)\s*\d+)\s*$",
+        re.IGNORECASE,
+    )
+    looks_headerless = bool(first_row) and any(
+        bool(cell.strip()) and bool(data_token_re.match(cell.strip()))
+        for cell in first_row
+    )
+
+    if looks_headerless:
+        df = pd.read_csv(file_path, sep=sep, header=None, encoding=encoding)
+        df.columns = [f"column_{i + 1}" for i in range(len(df.columns))]
+    else:
+        df = pd.read_csv(file_path, sep=sep, header=0, encoding=encoding)
+    return df
+
+
 def load_dataframe_from_file(
     file_path: Path,
     file_type: str,
@@ -85,6 +131,8 @@ def load_dataframe_from_file(
                 df = pd.read_csv(file_path, encoding="utf-8-sig")
             except UnicodeDecodeError:
                 df = pd.read_csv(file_path, encoding="latin-1")
+        elif file_type in {"txt", "tsv"}:
+            df = _read_delimited_text(file_path)
         elif file_type == "xlsx":
             sheets = list_excel_sheets(file_path)
             if not sheets:
@@ -117,7 +165,7 @@ def load_dataframe_from_file(
         else:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Unsupported file format. Only CSV, XLSX, and JSON are accepted.",
+                detail="Unsupported file format. Only CSV, XLSX, JSON, TXT, and TSV are accepted.",
             )
     except HTTPException:
         raise
@@ -145,7 +193,7 @@ def save_original_upload(upload: UploadFile) -> tuple[Path, str, str, str]:
     if ext not in ALLOWED_EXTENSIONS:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Unsupported file extension. Allowed formats: .csv, .xlsx, .json.",
+            detail="Unsupported file extension. Allowed formats: .csv, .xlsx, .json, .txt, .tsv.",
         )
     file_type = ALLOWED_EXTENSIONS[ext]
 

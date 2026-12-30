@@ -176,3 +176,48 @@ def test_ambiguous_retail_column_role_detection():
     assert suggest_semantic_role("ProductID", "text", df["ProductID"])[0] == "identifier"
     assert suggest_semantic_role("UnitCost", "float", df["UnitCost"])[0] == "cost"
     assert suggest_semantic_role("GrossProfit", "float", df["GrossProfit"])[0] == "profit"
+
+    # Contact/phone/email columns must NOT be classified as identifiers
+    assert suggest_semantic_role("Contact Number", "text", pd.Series(["7107324323", "4493077461"]))[0] == "other"
+    assert suggest_semantic_role("Phone No", "text", pd.Series(["0771234567", "0712345678"]))[0] == "other"
+    assert suggest_semantic_role("Email ID", "text", pd.Series(["a@b.com", "c@d.com"]))[0] == "other"
+
+
+def test_upload_txt_tab_separated_headerless_and_with_header(client: TestClient):
+    headers, ws_id = _auth_and_workspace(client, "txtuser@example.com")
+
+    # 1. Headerless tab-separated .txt (matches raw pasted student records)
+    raw_txt = (
+        "4942\tsebastin paterson29\t7107324323\tsebastian.paterson@gmail.com\tCCA\t4/5/2022\tRs. 4000\n"
+        "6418\toliver bailey44\t4493077461\toliver.bailey@gmail.com\tDavinci Resolve\t3/9/2022\tRs. 20000\n"
+        "6947\temma hudson35\t5419763775\temma.hudson@gmail.com\tDCA\t5/9/2022\tRs. 6000\n"
+    ).encode("utf-8")
+    r1 = client.post(
+        f"/api/v1/workspaces/{ws_id}/datasets/upload",
+        headers=headers,
+        files={"file": ("students_raw.txt", raw_txt, "text/plain")},
+    )
+    assert r1.status_code == 201, r1.text
+    ds1 = r1.json()
+    assert ds1["file_type"] == "txt"
+    assert ds1["row_count"] == 3
+    assert ds1["column_count"] == 7
+    assert ds1["columns"][0]["column_name"] == "column_1"
+
+    # 2. Tab-separated .txt with header row
+    headed_txt = (
+        "Student ID\tName\tContact Number\tEmail ID\tCourse\tDate\tFee\n"
+        "4942\tsebastin paterson29\t7107324323\tsebastian.paterson@gmail.com\tCCA\t4/5/2022\tRs. 4000\n"
+        "6418\toliver bailey44\t4493077461\toliver.bailey@gmail.com\tDavinci Resolve\t3/9/2022\tRs. 20000\n"
+    ).encode("utf-8")
+    r2 = client.post(
+        f"/api/v1/workspaces/{ws_id}/datasets/upload",
+        headers=headers,
+        files={"file": ("students_headed.txt", headed_txt, "text/plain")},
+    )
+    assert r2.status_code == 201, r2.text
+    ds2 = r2.json()
+    assert ds2["row_count"] == 2
+    col_map = {c["column_name"]: c for c in ds2["columns"]}
+    assert col_map["Contact Number"]["semantic_role"] == "other"
+    assert col_map["Email ID"]["semantic_role"] == "other"

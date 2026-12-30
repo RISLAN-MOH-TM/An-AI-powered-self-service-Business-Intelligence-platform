@@ -194,7 +194,11 @@ def suggest_semantic_role(column_name: str, inferred_type: str, series: pd.Serie
     has_stock_word = bool(token_set & {"stock", "inventory", "reorder", "on"})
     has_qty_word = bool(token_set & {"qty", "quantity", "level", "count", "hand"})
     has_id_word = bool(token_set & {"code", "id", "no", "num", "number", "ref", "sku", "uuid", "guid"})
+    has_contact_word = bool(token_set & {"contact", "phone", "mobile", "tel", "telephone", "whatsapp", "email"})
 
+    if has_contact_word:
+        # e.g. Contact Number, Phone No, Mobile Number, Email ID are attributes, not primary identifiers
+        return "other", "Contact detail (phone/mobile/email).", "high"
     if has_stock_word and has_qty_word and not has_id_word and inferred_type in {"integer", "float", "text"}:
         return "stock_quantity", "Current inventory or reorder quantity.", "high"
     if has_id_word and "date" not in token_set:

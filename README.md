@@ -31,6 +31,7 @@ A guided web-based self-service BI platform that lets non-technical users upload
 ### 1. Start PostgreSQL
 ```powershell
 docker compose up -d postgres
+
 ```
 
 ### 2. Backend Setup

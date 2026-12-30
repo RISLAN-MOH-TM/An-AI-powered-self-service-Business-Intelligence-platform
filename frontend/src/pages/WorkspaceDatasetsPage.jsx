@@ -120,7 +120,7 @@ export default function WorkspaceDatasetsPage() {
         <div className="grid grid-cols-1 md:grid-cols-[1.4fr_1fr_0.9fr_auto] gap-3 items-center">
           <input
             type="file"
-            accept=".csv,.xlsx,.json"
+            accept=".csv,.xlsx,.json,.txt,.tsv"
             required
             onChange={(e) => setFile(e.target.files?.[0] || null)}
             className="text-sm text-muted file:mr-3 file:py-2 file:px-3 file:rounded-md file:border file:border-line-strong file:text-xs file:font-medium file:bg-surface file:text-ink hover:file:bg-surface-muted"
