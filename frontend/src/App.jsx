@@ -1,4 +1,4 @@
-import React from "react";
+import React, { Suspense, lazy } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { useAuth } from "./context/AuthContext.jsx";
 import AppLayout from "./layouts/AppLayout.jsx";
@@ -8,8 +8,18 @@ import ForgotPasswordPage from "./pages/ForgotPasswordPage.jsx";
 import ResetPasswordPage from "./pages/ResetPasswordPage.jsx";
 import WorkspacesPage from "./pages/WorkspacesPage.jsx";
 import WorkspaceDatasetsPage from "./pages/WorkspaceDatasetsPage.jsx";
-import DatasetDetailPage from "./pages/DatasetDetailPage.jsx";
-import AdminPage from "./pages/AdminPage.jsx";
+
+// Lazy-load heavy routes (DatasetDetailPage bundles Plotly.js) for fast initial load
+const DatasetDetailPage = lazy(() => import("./pages/DatasetDetailPage.jsx"));
+const AdminPage = lazy(() => import("./pages/AdminPage.jsx"));
+
+function PageLoader() {
+  return (
+    <div className="py-16 text-center text-sm text-muted">
+      Loading workspace module...
+    </div>
+  );
+}
 
 function ProtectedRoute({ children }) {
   const { user, loading } = useAuth();
@@ -39,8 +49,22 @@ export default function App() {
       >
         <Route path="/workspaces" element={<WorkspacesPage />} />
         <Route path="/workspaces/:workspaceId" element={<WorkspaceDatasetsPage />} />
-        <Route path="/datasets/:datasetId" element={<DatasetDetailPage />} />
-        <Route path="/admin" element={<AdminPage />} />
+        <Route
+          path="/datasets/:datasetId"
+          element={
+            <Suspense fallback={<PageLoader />}>
+              <DatasetDetailPage />
+            </Suspense>
+          }
+        />
+        <Route
+          path="/admin"
+          element={
+            <Suspense fallback={<PageLoader />}>
+              <AdminPage />
+            </Suspense>
+          }
+        />
         <Route path="/" element={<Navigate to="/workspaces" replace />} />
       </Route>
       <Route path="*" element={<Navigate to="/workspaces" replace />} />

@@ -35,6 +35,10 @@ class Settings(BaseSettings):
     GROQ_API_KEY: str = ""
     GROQ_MODEL: str = ""
 
+    # Login brute-force protection
+    MAX_FAILED_LOGINS: int = 5
+    LOGIN_LOCKOUT_MINUTES: int = 15
+
     # Optional initial admin bootstrap (used on startup if configured)
     ADMIN_EMAIL: str = ""
     ADMIN_PASSWORD: str = ""

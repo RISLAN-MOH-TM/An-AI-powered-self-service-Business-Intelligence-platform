@@ -5,6 +5,7 @@ import {
   LayoutGrid,
   Pencil,
   Plus,
+  Printer,
   RefreshCw,
   Sparkles,
   Trash2,
@@ -236,7 +237,7 @@ export default function CustomDashboardTab({ dataset, onNavigateTab }) {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 print:hidden">
           <button
             type="button"
             onClick={() => setPickerOpen((o) => !o)}
@@ -253,6 +254,15 @@ export default function CustomDashboardTab({ dataset, onNavigateTab }) {
           >
             <RefreshCw className={`w-3.5 h-3.5 ${refreshingAll ? "animate-spin" : ""}`} />
             {refreshingAll ? "Refreshing..." : "Refresh all"}
+          </button>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            disabled={widgets.length === 0}
+            className="inline-flex items-center gap-1.5 rounded-md border border-line-strong bg-surface hover:bg-surface-muted disabled:opacity-60 text-ink text-xs font-medium px-3 py-2 transition-colors"
+          >
+            <Printer className="w-3.5 h-3.5" />
+            Export PDF / Print
           </button>
         </div>
       </section>
@@ -451,7 +461,7 @@ export default function CustomDashboardTab({ dataset, onNavigateTab }) {
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1 shrink-0">
+                  <div className="flex items-center gap-1 shrink-0 print:hidden">
                     <button
                       type="button"
                       title="Rename card"
@@ -541,7 +551,7 @@ export default function CustomDashboardTab({ dataset, onNavigateTab }) {
                 </div>
 
                 {/* Card Footer Controls */}
-                <div className="px-4 py-2 border-t border-line/60 bg-paper/40 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <div className="px-4 py-2 border-t border-line/60 bg-paper/40 flex flex-wrap items-center justify-between gap-2 text-[11px] print:hidden">
                   <div className="flex items-center gap-1.5">
                     <span className="text-muted">Chart</span>
                     <select

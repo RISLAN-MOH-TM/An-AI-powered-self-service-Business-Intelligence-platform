@@ -1,10 +1,12 @@
 import hashlib
-from datetime import datetime, timezone
+import math
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.core.security import create_access_token, hash_password, verify_password
@@ -79,19 +81,55 @@ def register(payload: UserRegister, db: Session = Depends(get_db)):
 
 @router.post("/login", response_model=TokenResponse)
 def login(payload: UserLogin, db: Session = Depends(get_db)):
+    settings = get_settings()
     normalised_email = payload.email.strip().lower()
     user = db.scalar(select(User).where(User.email == normalised_email))
+    now = datetime.now(timezone.utc)
+
+    # Brute-force protection: reject while the account is temporarily locked
+    if user is not None:
+        locked_until = _as_utc(user.locked_until)
+        if locked_until is not None and now < locked_until:
+            minutes_left = max(1, math.ceil((locked_until - now).total_seconds() / 60))
+            record_audit_event(
+                db,
+                event_type="auth.login_blocked_locked",
+                user_id=user.id,
+                resource_type="user",
+                resource_id=user.id,
+            )
+            db.commit()
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=(
+                    f"Too many failed sign-in attempts. Try again in {minutes_left} minute(s) "
+                    "or ask an administrator to reset your password."
+                ),
+            )
+
     if user is None or not verify_password(payload.password, user.password_hash):
+        details = {"email": normalised_email}
+        if user is not None:
+            user.failed_login_count = (user.failed_login_count or 0) + 1
+            if user.failed_login_count >= max(1, settings.MAX_FAILED_LOGINS):
+                user.locked_until = now + timedelta(minutes=settings.LOGIN_LOCKOUT_MINUTES)
+                user.failed_login_count = 0
+                details["locked"] = True
         record_audit_event(
             db,
             event_type="auth.login_failed",
-            details={"email": normalised_email},
+            user_id=user.id if user is not None else None,
+            details=details,
         )
         db.commit()
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password.",
         )
+
+    # Successful password check resets the lockout counters
+    user.failed_login_count = 0
+    user.locked_until = None
 
     if not user.is_active:
         record_audit_event(
@@ -196,6 +234,8 @@ def reset_password_with_token(payload: ResetPasswordRequest, db: Session = Depen
 
     user.password_hash = hash_password(payload.new_password)
     user.must_change_password = False
+    user.failed_login_count = 0
+    user.locked_until = None
     req.status = "used"
     req.used_at = datetime.now(timezone.utc)
 

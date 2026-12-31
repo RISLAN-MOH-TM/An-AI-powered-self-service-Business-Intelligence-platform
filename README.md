@@ -22,7 +22,7 @@ A guided web-based self-service BI platform that lets non-technical users upload
 - **Analytical SQL:** DuckDB (isolated read-only views) + SQLGlot AST validator
 - **Metadata Store:** PostgreSQL 16 (Docker Compose)
 - **Forecasting & Explainability:** scikit-learn (`RandomForestRegressor`), SHAP
-- **LLM Adapter:** Pluggable (`ollama`, `groq`, `openrouter`, `gemini`)
+- **LLM Adapter:** Pluggable (`groq` with `openai/gpt-oss-120b` as primary, `ollama` for local/offline)
 
 ## Quick Start (Local Development)
 

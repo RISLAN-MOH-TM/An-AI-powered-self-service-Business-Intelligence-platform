@@ -250,6 +250,8 @@ def admin_reset_user_password(
         temp_pw = payload.temp_password or secrets.token_urlsafe(9)
         user.password_hash = hash_password(temp_pw)
         user.must_change_password = True
+        user.failed_login_count = 0
+        user.locked_until = None
         # Close any pending reset requests since admin issued a temp password
         pending_reqs = db.scalars(
             select(PasswordResetRequest).where(

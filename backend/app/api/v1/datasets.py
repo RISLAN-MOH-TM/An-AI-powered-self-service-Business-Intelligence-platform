@@ -381,8 +381,7 @@ def switch_dataset_sheet(
     dataset.row_count = int(len(df))
     dataset.column_count = int(len(df.columns))
     dataset.status = "profiled"
-    for col in list(dataset.columns):
-        db.delete(col)
+    dataset.columns.clear()
     db.flush()
     _refresh_columns_from_df(dataset, df, db)
     record_audit_event(

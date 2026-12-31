@@ -59,6 +59,11 @@ def _ensure_user_rbac_columns() -> None:
         alters.append(
             f"ALTER TABLE users ADD COLUMN must_change_password BOOLEAN NOT NULL DEFAULT {default_bool}"
         )
+    if "failed_login_count" not in existing_cols:
+        alters.append("ALTER TABLE users ADD COLUMN failed_login_count INTEGER NOT NULL DEFAULT 0")
+    if "locked_until" not in existing_cols:
+        ts_type = "TIMESTAMP WITH TIME ZONE" if dialect == "postgresql" else "DATETIME"
+        alters.append(f"ALTER TABLE users ADD COLUMN locked_until {ts_type}")
 
     if alters:
         with engine.begin() as conn:

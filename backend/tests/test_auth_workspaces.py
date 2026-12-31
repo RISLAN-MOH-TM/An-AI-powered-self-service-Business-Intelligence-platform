@@ -96,3 +96,23 @@ def test_workspace_crud_and_ownership_isolation(client: TestClient):
     deleted = client.delete(f"/api/v1/workspaces/{ws_id}", headers=alice_headers)
     assert deleted.status_code == 204
     assert client.get(f"/api/v1/workspaces/{ws_id}", headers=alice_headers).status_code == 404
+
+
+def test_login_brute_force_lockout(client: TestClient):
+    _register_and_headers(client, "lockout@example.com", "CorrectPass123!")
+
+    # 5 consecutive failed attempts should lock the account
+    for _ in range(5):
+        r = client.post(
+            "/api/v1/auth/login",
+            json={"email": "lockout@example.com", "password": "wrong-password"},
+        )
+        assert r.status_code == 401
+
+    # 6th attempt is rejected with 429 even with the correct password
+    locked = client.post(
+        "/api/v1/auth/login",
+        json={"email": "lockout@example.com", "password": "CorrectPass123!"},
+    )
+    assert locked.status_code == 429
+    assert "too many failed" in locked.json()["detail"].lower()

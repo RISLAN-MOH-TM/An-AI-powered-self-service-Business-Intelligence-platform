@@ -59,11 +59,11 @@ DATABASE_URL=postgresql+psycopg://ai_bi_user:ai_bi_password@localhost:5432/ai_bi
 
 CORS_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
 UPLOAD_DIR=./uploads
-MAX_UPLOAD_MB=25
+MAX_UPLOAD_MB=50
 MAX_QUERY_ROWS=500
 QUERY_TIMEOUT_SECONDS=10
 
-# Choose default AI provider: groq | ollama | openrouter | gemini
+# Choose default AI provider: groq | ollama
 LLM_PROVIDER=groq
 
 # --- Option A: Groq Hosted API (Recommended for fast Docker demos) ---
@@ -74,11 +74,9 @@ GROQ_MODEL=openai/gpt-oss-120b
 OLLAMA_BASE_URL=http://localhost:11434
 OLLAMA_MODEL=qwen2.5-coder:7b
 
-# --- Option C: Optional OpenRouter / Gemini ---
-OPENROUTER_API_KEY=
-OPENROUTER_MODEL=
-GEMINI_API_KEY=
-GEMINI_MODEL=
+# --- Login brute-force protection ---
+MAX_FAILED_LOGINS=5
+LOGIN_LOCKOUT_MINUTES=15
 ```
 
 > **How Docker handles `DATABASE_URL` and `OLLAMA_BASE_URL` automatically:**
