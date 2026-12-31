@@ -34,10 +34,6 @@ class Settings(BaseSettings):
     OLLAMA_MODEL: str = "qwen2.5-coder:7b"
     GROQ_API_KEY: str = ""
     GROQ_MODEL: str = ""
-    OPENROUTER_API_KEY: str = ""
-    OPENROUTER_MODEL: str = ""
-    GEMINI_API_KEY: str = ""
-    GEMINI_MODEL: str = ""
 
     # Optional initial admin bootstrap (used on startup if configured)
     ADMIN_EMAIL: str = ""

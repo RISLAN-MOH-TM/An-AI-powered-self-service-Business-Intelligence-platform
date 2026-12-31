@@ -160,7 +160,11 @@ def ask_natural_language_query(
         )
     except Exception as exc:
         elapsed = int(round((time.perf_counter() - start_all) * 1000))
-        safe_msg = f"LLM provider error: {type(exc).__name__}. Check provider availability and configuration."
+        safe_msg = (
+            str(exc)
+            if isinstance(exc, RuntimeError) and str(exc)
+            else f"LLM provider error: {type(exc).__name__}. Check provider availability and configuration."
+        )
         record = QueryHistory(
             workspace_id=dataset.workspace_id,
             dataset_id=dataset.id,

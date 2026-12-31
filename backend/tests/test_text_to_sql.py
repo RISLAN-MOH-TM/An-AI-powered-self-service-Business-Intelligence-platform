@@ -409,3 +409,10 @@ def test_provider_specific_fallback_message():
     assert res["source"] == "schema_fallback"
     assert "groq" in res["note"].lower()
     assert "ollama" not in res["note"].lower()
+
+
+def test_only_ollama_and_groq_in_provider_status():
+    from app.services.llm.providers import get_provider_status
+
+    status = get_provider_status()
+    assert set(status["providers"].keys()) == {"ollama", "groq"}

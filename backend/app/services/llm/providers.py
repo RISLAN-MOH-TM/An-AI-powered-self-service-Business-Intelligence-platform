@@ -43,7 +43,7 @@ class OllamaProvider(LLMProvider):
 
 
 class OpenAICompatibleProvider(LLMProvider):
-    """Shared adapter for OpenAI-compatible hosted endpoints (Groq, OpenRouter)."""
+    """Shared adapter for OpenAI-compatible hosted endpoints (Groq)."""
 
     def __init__(self, provider_name: str, api_url: str, api_key: str, default_model: str):
         self.provider_name = provider_name
@@ -98,54 +98,6 @@ class OpenAICompatibleProvider(LLMProvider):
         )
 
 
-class GeminiProvider(LLMProvider):
-    provider_name = "gemini"
-
-    def __init__(self, api_key: str, default_model: str):
-        self.api_key = api_key
-        self.default_model = default_model or "gemini-2.5-flash"
-
-    def generate(self, prompt: str, model: Optional[str] = None) -> LLMGenerationResult:
-        if not self.api_key:
-            raise RuntimeError("GEMINI_API_KEY is not configured on the backend.")
-        selected = model or self.default_model
-        url = (
-            f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{selected}:generateContent"
-        )
-        payload = {
-            "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {
-                "temperature": 0.0,
-                "responseMimeType": "application/json",
-            },
-        }
-        try:
-            with httpx.Client(timeout=60.0) as client:
-                resp = client.post(url, params={"key": self.api_key}, json=payload)
-                resp.raise_for_status()
-                data = resp.json()
-        except httpx.TimeoutException as exc:
-            raise RuntimeError("Gemini API request timed out after 60s.") from exc
-        except httpx.ConnectError as exc:
-            raise RuntimeError("Could not reach Gemini API. Check network connectivity.") from exc
-        except httpx.HTTPStatusError as exc:
-            code = exc.response.status_code
-            if code in (401, 403):
-                raise RuntimeError("Gemini authentication failed. Check GEMINI_API_KEY configuration.") from exc
-            raise RuntimeError(f"Gemini API returned HTTP {code}.") from exc
-        candidates = data.get("candidates") or []
-        parts = ((candidates[0].get("content") or {}).get("parts") or []) if candidates else []
-        text = parts[0].get("text", "") if parts else ""
-        tokens = (data.get("usageMetadata") or {}).get("totalTokenCount")
-        return LLMGenerationResult(
-            raw_text=text,
-            provider=self.provider_name,
-            model=selected,
-            tokens_used=tokens,
-        )
-
-
 def get_llm_provider(provider_override: Optional[str] = None) -> LLMProvider:
     settings = get_settings()
     choice = (provider_override or settings.LLM_PROVIDER or "ollama").strip().lower()
@@ -159,17 +111,8 @@ def get_llm_provider(provider_override: Optional[str] = None) -> LLMProvider:
             api_key=settings.GROQ_API_KEY,
             default_model=settings.GROQ_MODEL,
         )
-    if choice == "openrouter":
-        return OpenAICompatibleProvider(
-            provider_name="openrouter",
-            api_url="https://openrouter.ai/api/v1/chat/completions",
-            api_key=settings.OPENROUTER_API_KEY,
-            default_model=settings.OPENROUTER_MODEL,
-        )
-    if choice == "gemini":
-        return GeminiProvider(settings.GEMINI_API_KEY, settings.GEMINI_MODEL)
 
-    raise ValueError(f"Unsupported LLM provider '{choice}'. Choose ollama, groq, openrouter, or gemini.")
+    raise ValueError(f"Unsupported LLM provider '{choice}'. Choose ollama or groq.")
 
 
 def get_provider_status() -> dict:
@@ -179,7 +122,5 @@ def get_provider_status() -> dict:
         "providers": {
             "ollama": {"configured": True, "base_url": settings.OLLAMA_BASE_URL, "model": settings.OLLAMA_MODEL},
             "groq": {"configured": bool(settings.GROQ_API_KEY), "model": settings.GROQ_MODEL},
-            "openrouter": {"configured": bool(settings.OPENROUTER_API_KEY), "model": settings.OPENROUTER_MODEL},
-            "gemini": {"configured": bool(settings.GEMINI_API_KEY), "model": settings.GEMINI_MODEL or "gemini-2.5-flash"},
         },
     }
